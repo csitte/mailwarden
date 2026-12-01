@@ -22,7 +22,7 @@ import { UNDO_LIMIT } from "./undo.js";
 import { PREVIEW_TTL_MS, PreviewStore, previewDrift } from "./preview.js";
 import { compareFilters } from "./filter-preview.js";
 import { attachmentText, AttachmentTextError, DEFAULT_LIMITS, MAX_CHARS_CEILING, MAX_NAME_CHARS, MAX_PATTERN_CHARS } from "./attachment-text.js";
-import { beginRound, NeedsConfirmation, requestCanAsk, roundOf } from "./dialog.js";
+import { beginRound, NeedsConfirmation, requestCanAsk, requestCanShowForm, roundOf } from "./dialog.js";
 import {
   CONFIRM_SCHEMA,
   confirmPlan,
@@ -220,6 +220,12 @@ async function confirmWithUser(
         "declined_by_user",
         refusal ??
           "MAILWARDEN_CONFIRM=require, and this client cannot show a confirmation dialog (no elicitation support). Nothing was done.",
+      );
+    }
+    if (!requestCanShowForm(ctx)) {
+      throw new ToolError(
+        "declined_by_user",
+        "The confirmation dialog could not be shown (this client offers only URL-mode dialogs, and mailwarden's is a form). Nothing was done.",
       );
     }
     return roundOf(ctx).confirm(message, binding);

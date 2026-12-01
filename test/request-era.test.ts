@@ -129,8 +129,8 @@ async function overStdio(request: object): Promise<string> {
   return out;
 }
 
-/** Over HTTP, served as src/http.ts serves it, with the headers a 2026-07-28 request carries. */
-async function overHttp(request: { method: string; params: { name: string } }): Promise<string> {
+/** An HTTP endpoint served as src/http.ts serves it; returns a poster with a 2026-07-28 request's headers. */
+async function httpEndpoint(): Promise<(request: { method: string; params: { name: string } }) => Promise<string>> {
   const handler = toNodeHandler(createMcpHandler(server, { legacy: "stateless" }));
   const srv = http.createServer(async (req, res) => {
     let body = "";
@@ -140,6 +140,14 @@ async function overHttp(request: { method: string; params: { name: string } }): 
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
   closeHttp = () => new Promise((r) => srv.close(() => r()));
   const port = (srv.address() as AddressInfo).port;
+  return (request) => postTo(port, request);
+}
+
+async function overHttp(request: { method: string; params: { name: string } }): Promise<string> {
+  return (await httpEndpoint())(request);
+}
+
+function postTo(port: number, request: { method: string; params: { name: string } }): Promise<string> {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -240,6 +248,23 @@ describe("a 2026-07-28 tools/call with no handshake", () => {
   it("under off the same request creates the filter, so the question above is the dialog's", async () => {
     const created = filterApi();
     await overStdio(call(...FILTER, CAN_ASK));
+    expect(created).toHaveLength(1);
+  });
+});
+
+describe("a dialog over HTTP, round trip (review of b9c4a2e)", () => {
+  // Each round is a new HTTP request to a new server instance: the state must verify across them.
+  it("the answer comes back in a second request, and a yes creates the filter once", async () => {
+    vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
+    const created = filterApi();
+    const post = await httpEndpoint();
+    const first = JSON.parse((await post(call(...FILTER, CAN_ASK))).replace(/^[\s\S]*?(\{)/, "$1").trim());
+    expect(first.result.resultType).toBe("input_required");
+    expect(created).toEqual([]);
+    const retry = call(...FILTER, CAN_ASK);
+    const params = { ...retry.params, inputResponses: { confirm: { action: "accept", content: { confirm: true } } }, requestState: first.result.requestState };
+    const second = await post({ ...retry, id: "call-2", params } as never);
+    expect(second).not.toMatch(/input_required|declined_by_user/);
     expect(created).toHaveLength(1);
   });
 });

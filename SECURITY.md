@@ -161,7 +161,10 @@ An email tries to get the assistant to mass-delete or mislabel mail.
   the action acts on beyond that text (an unsubscribe's exact URL, a bulk run's thread-to-endpoint
   list). If any of it comes out different on the second call (a changed argument, a new message
   that changes a draft's recipients, an opt-out URL that moved within the same host), the yes
-  counts for nothing and the person is asked again; a no counts as a no whatever it answered. The
+  counts for nothing and the person is asked again. A no, a cancel or an unticked form that comes
+  with a valid state of this call is a no, even when the question has changed since; an answer
+  without such a state (none, forged, spent, another tool's) answers nothing, and the person is asked
+  again. A client that offers only URL-mode dialogs is refused, as on 2025. The
   state carries digests only, never the dialog's text. Between the rounds nothing is held: an
   unsubscribe's sender is reserved again only when the answer is in. On 2026-07-28 the client
   states its capabilities on every request, so `ask` and `require` decide per request, as they do

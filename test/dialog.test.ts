@@ -202,7 +202,7 @@ const ENVELOPE = {
 type Wire = { result?: any; error?: any };
 
 /** A 2026-07-28 connection where the test writes every request itself, answers and state included. */
-async function wire() {
+async function wire(envelope: Record<string, unknown> = ENVELOPE) {
   const [ct, st] = InMemoryTransport.createLinkedPair();
   serveStdio(
     () => {
@@ -225,7 +225,7 @@ async function wire() {
       params: {
         name,
         arguments: args,
-        _meta: ENVELOPE,
+        _meta: envelope,
         ...(extra.answer !== undefined ? { inputResponses: { confirm: extra.answer } } : {}),
         ...(extra.state !== undefined ? { requestState: extra.state } : {}),
       },
@@ -326,6 +326,30 @@ describe("create_filter over 2026-07-28, re-entry", () => {
     expect(created).toEqual([]);
   });
 
+  it.each(["ask", "require"])(
+    "%s, on a client that offers only URL-mode dialogs: refused cleanly, nothing created",
+    async (mode) => {
+      vi.stubEnv("MAILWARDEN_CONFIRM", mode);
+      const created = filterApi();
+      const call = await wire({ ...ENVELOPE, "io.modelcontextprotocol/clientCapabilities": { elicitation: { url: {} } } });
+      const r = await call("create_filter", args);
+      // Not the SDK's -32021 protocol error: a tool result, as on 2025.
+      expect(r.error).toBeUndefined();
+      expect(r.result.isError).toBe(true);
+      expect(JSON.stringify(r.result.content)).toMatch(/only URL-mode dialogs/);
+      expect(created).toEqual([]);
+    },
+  );
+
+  it("a client that names the form mode, or none, is asked", async () => {
+    vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
+    filterApi();
+    for (const elicitation of [{}, { form: {} }, { form: {}, url: {} }]) {
+      const call = await wire({ ...ENVELOPE, "io.modelcontextprotocol/clientCapabilities": { elicitation } });
+      asksAgain(await call("create_filter", args));
+    }
+  });
+
   it("require, on a request that declares no elicitation: refused, nothing created", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "require");
     const created = filterApi();
@@ -413,7 +437,10 @@ describe("unsubscribe over 2026-07-28, re-entry", () => {
     expect(JSON.stringify(again)).not.toMatch(/right now/);
   });
 
-  it("a yes for unsubscribe is no yes for bulk_unsubscribe", async () => {
+  // Holds that a yes to one tool's dialog answers no other tool's. It cannot show which part does it:
+  // the two dialogs differ in text as well as tool, and the tool name is in the digest and the state
+  // both (dialogMaterial's own test covers the name; review of b9c4a2e).
+  it("a yes to unsubscribe's dialog does not answer bulk_unsubscribe's", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     newsletter(["https://x.example/u/1"]);
     const call = await wire();

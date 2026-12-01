@@ -19,9 +19,9 @@ export type Answer = { action: "accept" | "decline" | "cancel"; content?: Record
 
 /**
  * A client that can (or cannot) show a form, answering every elicitation with `answer`, on a real
- * connection of the given era: on 2025 the client sends `initialize` to a server connected by hand;
- * on 2026-07-28 it is pinned to that revision and served by `serveStdio`, as src/index.ts serves it,
- * and fulfils `input_required` itself by calling the tool again with the answer. `asked` collects
+ * connection of the given era, served by `serveStdio` as src/index.ts serves it: on 2025 the client
+ * opens with `initialize`; on 2026-07-28 it is pinned to that revision and fulfils `input_required`
+ * itself by calling the tool again with the answer. `asked` collects
  * every dialog's text, once per time the person is asked.
  */
 export async function connect(answer?: Answer, era: Era = defaultEra()) {
@@ -45,11 +45,9 @@ export async function connect(answer?: Answer, era: Era = defaultEra()) {
       return answer;
     });
   }
-  if (era === "2026-07-28") {
-    serveStdio(make, { transport: st });
-    await client.connect(ct);
-  } else {
-    await Promise.all([make().connect(st), client.connect(ct)]);
-  }
+  // Both eras through serveStdio, as src/index.ts serves them: the client's opening picks the era
+  // (initialize for 2025, server/discover for 2026-07-28).
+  serveStdio(make, { transport: st });
+  await client.connect(ct);
   return { client, asked };
 }

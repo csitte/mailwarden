@@ -240,3 +240,13 @@ setup did: `test/setup.ts` clears every `MAILWARDEN_*` variable, the switch incl
 
 **Not measured.** Claude Desktop on 2026-07-28; a 2026-07-28 client over HTTP other than the SDK's
 own; the form in an interactive Claude Code session.
+
+**Review of b9c4a2e (fresh subagent, 1 Dec 2026).** No path to an action without a matching yes
+on either era (it probed concurrent retries with one state, missing envelope keys, HTTP round trips
+and replays). Fixed after it: a request without a Host header on a loopback `--http` bind passed,
+where the replaced transport had refused it; a client that declares only URL-mode elicitation got
+the SDK's -32021 protocol error on 2026-07-28 instead of a clean `declined_by_user`; the README row
+for `MAILWARDEN_CONFIRM` still said no dialog works over HTTP; the 2025 dialog suites connected by
+hand instead of through `serveStdio`; no test took a dialog through a full HTTP round trip; one
+test's name claimed more than it can show; SECURITY.md's "a no is a no whatever it answered" was
+too broad (a no without a valid state answers nothing and the question is put again).

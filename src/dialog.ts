@@ -75,10 +75,30 @@ export class NeedsConfirmation extends Error {
   }
 }
 
-/** Whether this client says, on this very request, that it can show a form. */
-export function requestCanAsk(ctx: Pick<ServerContext, "mcpReq">): boolean {
+function elicitationOf(ctx: Pick<ServerContext, "mcpReq">): unknown {
   const caps = ctx.mcpReq.envelope?.[CLIENT_CAPABILITIES_META_KEY as never] as { elicitation?: unknown } | undefined;
-  return caps?.elicitation !== undefined;
+  return caps?.elicitation;
+}
+
+/**
+ * Whether this client says, on this very request, that it can show a dialog at all — the same
+ * reading as `getClientCapabilities()?.elicitation` on 2025, so `ask` and `require` decide alike.
+ */
+export function requestCanAsk(ctx: Pick<ServerContext, "mcpReq">): boolean {
+  return elicitationOf(ctx) !== undefined;
+}
+
+/**
+ * Whether that dialog can be a form, the kind mailwarden puts. Per the spec an empty `elicitation`
+ * object means form; one that names modes must name `form`. A client that offers only URL mode is
+ * refused cleanly (in tools.ts), as `elicitInput` refuses it on 2025, instead of the SDK's -32021
+ * protocol error for an input request the client did not declare (review of b9c4a2e).
+ */
+export function requestCanShowForm(ctx: Pick<ServerContext, "mcpReq">): boolean {
+  const e = elicitationOf(ctx);
+  if (typeof e !== "object" || e === null) return false;
+  const modes = Object.keys(e);
+  return modes.length === 0 || modes.includes("form");
 }
 
 /**
