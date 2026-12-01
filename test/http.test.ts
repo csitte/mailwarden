@@ -119,8 +119,15 @@ describe("hostHeaderAllowed — DNS-rebinding defense", () => {
     expect(hostHeaderAllowed(c, allowed, "attacker.example")).toBe(false);
     expect(hostHeaderAllowed(c, allowed, "127.0.0.1:9999")).toBe(false); // wrong port
   });
-  it("passes a missing Host through to the token gate", () => {
-    expect(hostHeaderAllowed(c, allowed, undefined)).toBe(true);
+  // The SDK transport before step 2 of docs/SDK-2-PLAN.md refused it too; createMcpHandler checks
+  // no Host, so a pass-through here would have been a quiet loosening (review of b9c4a2e).
+  it("refuses a missing Host on a loopback bind", () => {
+    expect(hostHeaderAllowed(c, allowed, undefined)).toBe(false);
+    expect(hostHeaderAllowed(c, allowed, "")).toBe(false);
+  });
+  it("lets a missing Host through on a non-loopback bind, where the operator's proxy owns Host", () => {
+    const remote = cfg({ host: "0.0.0.0" });
+    expect(hostHeaderAllowed(remote, buildAllowedHosts(remote), undefined)).toBe(true);
   });
   it("does not police Host on a non-loopback (deliberate remote) bind", () => {
     const remote = cfg({ host: "0.0.0.0" });

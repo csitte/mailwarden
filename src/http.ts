@@ -121,7 +121,10 @@ export function hostHeaderAllowed(
   hostHeader: string | undefined,
 ): boolean {
   if (!isLoopbackHost(cfg.host)) return true;
-  if (!hostHeader) return true; // HTTP/1.1 requires Host; a missing one is left to the token gate
+  // HTTP/1.1 requires Host, and a browser always sends one. A request without it is refused too:
+  // the SDK transport used until step 2 of docs/SDK-2-PLAN.md did so (enableDnsRebindingProtection),
+  // and the serving entry that replaced it checks no Host at all, so this is now the only check.
+  if (!hostHeader) return false;
   return allowed.has(hostHeader);
 }
 
