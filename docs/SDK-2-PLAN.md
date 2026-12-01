@@ -7,9 +7,9 @@ point below that rests on them alone is marked **(docs)**.
 
 ## Status
 
-- **Step 1 is built** on branch `feat/sdk-2` (17 Nov 2026): the v2 packages are in, the protocol is
-  held at the 2025 revisions, and the confirmation guard is in place. Not merged, not released.
-- **Step 2 is not started.**
+- **Step 1 shipped in 0.32.0** (built 17 Nov 2026): the v2 packages are in, the protocol is held at
+  the 2025 revisions, and the confirmation guard is in place.
+- **Step 2 is built** on `main` (1 Dec 2026), not released. See "Step 2 as built" at the end.
 
 The four measurements this plan asked for came before any code. The third one changed step 1:
 
@@ -178,3 +178,65 @@ Calendar days, no weekend buffer.
 
 Step 1 took one day of work. The review rounds and the release are still to come. Waiting time on
 Chris (decisions, `npm version`) is not included.
+
+## Step 2 as built (1 Dec 2026)
+
+**Measured first.** Claude Code 2.1.332 against a logging stub served by `serveStdio`: the factory
+was asked for a `modern` instance, the connection negotiated 2026-07-28, every request carried
+`clientCapabilities: { roots: { listChanged }, elicitation: { form, url } }` in its envelope, and an
+`input_required` result came back as a second `tools/call` with `inputResponses` and the
+`requestState` echoed byte for byte. In `-p` mode, with no screen to show a form on, the answer was
+`cancel`. The same run against the step 2 build in `--demo` with `MAILWARDEN_CONFIRM=ask`:
+`create_filter` came back `declined_by_user`, and no filter was added. Whether the form shows in an
+interactive session is not measured here (it needs a person at the keyboard).
+
+**What changed.**
+
+| Place | Step 2 |
+|---|---|
+| `src/index.ts` | `serveStdio(() => makeServer())`. The opening picks the era: `server/discover` gives 2026-07-28, `initialize` gives 2025. |
+| `src/http.ts` | `toNodeHandler(createMcpHandler(makeServer, { legacy: "stateless" }))` behind the same Express host and bearer checks. A 2026-07-28 request needs the `Mcp-Method` and `MCP-Protocol-Version` headers (the SDK answers 400 otherwise). |
+| `src/dialog.ts` (new) | `DialogRound`: one tool call's view of its dialogs. `confirm()` returns on a yes, throws `declined_by_user` on a no, and throws `NeedsConfirmation` when the question has to be put; `guarded()` turns that into `inputRequired(...)` with a fresh signed state. |
+| `src/confirm.ts` | pure parts: `DialogState`, `dialogMaterial`, `roundVerdict`, `isDialogState`, `canonicalJson`; `eraWithoutDialog` is now `multiRoundEra`. |
+| `src/tools.ts` | `confirmWithUser` branches on the instance's era: 2026-07-28 goes through `DialogRound`, 2025 keeps `elicitInput` unchanged. `dialogPlan` reads the request's envelope capabilities on 2026-07-28. `unsubscribe` binds its dialog to the exact endpoint, `bulk_unsubscribe` to the thread-to-endpoint list. |
+
+**Why the 2025 path keeps `elicitInput`.** The SDK's legacy shim would serve an `input_required`
+return on 2025 too, by sending the elicitation itself and re-entering the handler. It was not used:
+it would run every handler twice on today's clients as well (Risk 3), and a timeout or a cancel
+would come back as the shim's own `isError` text instead of mailwarden's `declined_by_user` with its
+retry hint. `elicitInput` is `@deprecated` in 2.4.0 but documented to work on the legacy path.
+
+**How Risk 2 is held.** The state (`DialogState`) is signed with `createRequestStateCodec`
+(HMAC-SHA256, a random 32-byte key per process, bound to the method, ten minutes), verified in the
+handler rather than in a server-wide `requestState.verify` hook, so a state that fails is a reason to
+ask again, not a protocol error, and the check does not depend on how a server instance was built.
+It carries the tool, a single-use nonce (spent the first time a round reads it), the digests already
+answered yes in this call, and the digest the state was minted for. The digest is SHA-256 over
+`dialogMaterial(tool, args, message, binding)`, canonical JSON. `roundVerdict` decides: an earlier
+yes of this call holds; no state of ours means ask; a no, a cancel or an unticked form means no,
+whichever question it answered; a ticked yes counts only for the exact pending digest. An expired
+state with an answer is a retryable `declined_by_user`, as a 2025 timeout is.
+
+**Risk 5 under step 2.** `bulk_unsubscribe` rehearses in every round, and the rehearsal's list is
+part of the digest: a list that came out different (a thread that now reads, an endpoint that moved)
+is asked about again, with the new list on screen. The sender hold is released when a round ends
+with a question (`settle("nothing")` on the thrown `NeedsConfirmation`) and taken again in the round
+that has the answer; a second call in between is asked too, not told "right now".
+
+**Risk 3 is not done.** `draft-flow.ts` was not split into prepare and commit. On 2026-07-28 a draft
+that needs a dialog reads the thread (and the send-as list, the sent-to lookups) once per round, so
+twice for one yes. That costs quota, not correctness: every second-round read feeds the digest, and a
+different result asks again.
+
+**Tests.** `test/dialog.test.ts` is the re-entry corpus: the verdict table, the digest's parts,
+and raw 2026-07-28 requests for each way a second call can differ (no state, a forged one, a
+replayed one, another tool's, changed arguments the dialog does not show, an endpoint that moved
+within its host, a no, an expired yes). Each protection was taken out once and its test went red,
+except the state's tool name, which every digest already carries. `test/confirm.test.ts` runs its
+dialog tests on both eras; `test/draft-tools.test.ts` runs whole a second time on 2026-07-28 as its
+own vitest project, with a test that fails if that project ever quietly runs on 2025 again (its first
+setup did: `test/setup.ts` clears every `MAILWARDEN_*` variable, the switch included).
+`test/protocol-era.test.ts` and `test/request-era.test.ts` hold the new wiring.
+
+**Not measured.** Claude Desktop on 2026-07-28; a 2026-07-28 client over HTTP other than the SDK's
+own; the form in an interactive Claude Code session.

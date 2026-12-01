@@ -11,6 +11,8 @@ import { getAuth } from "../src/auth.js";
 import { Gmail, REACTION_MIME_TYPE, isReaction } from "../src/gmail.js";
 import { ToolError } from "../src/cli.js";
 import { DRAFT_LABEL, LEGACY_DRAFT_LABEL } from "../src/draft.js";
+import { connect, defaultEra } from "./helpers/era-client.js";
+import { resetSpentDialogStates } from "../src/dialog.js";
 
 vi.mock("../src/auth.js", async (orig) => ({
   ...(await orig<typeof import("../src/auth.js")>()),
@@ -19,6 +21,7 @@ vi.mock("../src/auth.js", async (orig) => ({
 }));
 
 afterEach(() => {
+  resetSpentDialogStates();
   vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
@@ -308,23 +311,19 @@ describe("the draft mark is out of reach of every label tool", () => {
   });
 });
 
-async function connect(answer?: { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }) {
-  const server = new McpServer({ name: "mailwarden", version: "0.0.0" });
-  registerTools(server);
-  const [ct, st] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test", version: "0.0.0" }, answer ? { capabilities: { elicitation: {} } } : {});
-  const asked: string[] = [];
-  if (answer) {
-    client.setRequestHandler("elicitation/create", async (req) => {
-      asked.push(String((req.params as { message?: string }).message));
-      return answer;
-    });
-  }
-  await Promise.all([server.connect(st), client.connect(ct)]);
-  return { client, asked };
-}
-
 const text = (res: any) => JSON.stringify(res.content);
+
+// The second vitest project runs this file again on 2026-07-28 (vitest.config.ts). Its switch was
+// once cleared by test/setup.ts without a word, and the "2026" run was the 2025 run twice.
+describe("the protocol era this run is on", () => {
+  it("is the one its vitest project names, and the connection really negotiates it", async ({ task }) => {
+    const wanted = task.file.projectName === "2026-07-28" ? "2026-07-28" : "2025";
+    expect(defaultEra()).toBe(wanted);
+    const { client } = await connect();
+    const negotiated = (client as unknown as { getNegotiatedProtocolVersion(): string | undefined }).getNegotiatedProtocolVersion();
+    expect(negotiated === "2026-07-28" ? "2026-07-28" : "2025").toBe(wanted);
+  });
+});
 
 describe("drafts tier — tool surface", () => {
   it("is absent by default and under every other tier", async () => {

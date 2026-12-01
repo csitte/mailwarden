@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/server";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { registerTools, servedTiers } from "./tools.js";
 import { registerPrompts } from "./prompts.js";
 import { demoMode, enterDemoMode } from "./source.js";
@@ -86,6 +86,20 @@ function makeServer(): McpServer {
   return server;
 }
 
+/**
+ * stdio through the SDK's serving entry, which picks the protocol era from the client's opening: a
+ * `server/discover` gets 2026-07-28, where the confirmation dialog travels as `input_required`
+ * (src/dialog.ts); an `initialize` gets the 2025 revisions and the push-style dialog as before.
+ * One server instance per connection, plus one for a `server/discover` probe the client then drops.
+ */
+function serveOnStdio(): void {
+  serveStdio(() => makeServer(), {
+    onerror: (err) => {
+      if (debugEnabled(process.env)) console.error("mailwarden (stdio):", err);
+    },
+  });
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
 
@@ -111,7 +125,7 @@ async function main(): Promise<void> {
       await startHttp(makeServer);
       return;
     }
-    await makeServer().connect(new StdioServerTransport());
+    serveOnStdio();
     console.error("mailwarden MCP server running on stdio — DEMO: an invented mailbox in memory; nothing reaches Gmail.");
     return;
   }
@@ -195,7 +209,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  await makeServer().connect(new StdioServerTransport());
+  serveOnStdio();
   console.error("mailwarden MCP server running on stdio.");
   void warnAboutScopeGap();
 

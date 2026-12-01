@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Gmail, classifyBatchModify, filterCriteriaToQuery, looksLikeLabelId, unverifiedPredicates } from "./gmail.js";
 import { hasFilterScope, readGrantedScopes, activeAccount } from "./auth.js";
@@ -22,9 +22,11 @@ import { UNDO_LIMIT } from "./undo.js";
 import { PREVIEW_TTL_MS, PreviewStore, previewDrift } from "./preview.js";
 import { compareFilters } from "./filter-preview.js";
 import { attachmentText, AttachmentTextError, DEFAULT_LIMITS, MAX_CHARS_CEILING, MAX_NAME_CHARS, MAX_PATTERN_CHARS } from "./attachment-text.js";
+import { beginRound, NeedsConfirmation, requestCanAsk, roundOf } from "./dialog.js";
 import {
   CONFIRM_SCHEMA,
   confirmPlan,
+  multiRoundEra,
   requestEraWithoutDialog,
   confirmed,
   dialogText,
@@ -154,11 +156,6 @@ export async function explainScopeFailure(err: unknown): Promise<unknown> {
 }
 
 /**
- * `server.registerTool` with the error envelope wrapped around the handler, so no
- * tool can forget it. Returned as the same type it wraps, which keeps every call
- * site (and its schema inference) exactly as it was.
- */
-/**
  * Ask the person at the client — not the model — before an action that outlasts the conversation
  * (see confirm.ts). Returns when it may go ahead — `true` when the person was asked and said
  * yes, `false` when the mode let it pass unasked; throws `declined_by_user` otherwise, before
@@ -172,20 +169,29 @@ export async function explainScopeFailure(err: unknown): Promise<unknown> {
 const CONFIRM_TIMEOUT_MS = 10 * 60_000;
 
 /**
- * The part of a tool handler's context the dialog needs: the request's own protocol envelope (see
- * `requestEraWithoutDialog`) and its cancellation signal, so a dialog does not outlive the call.
+ * A tool handler's context: on 2025 the request's own protocol envelope (see
+ * `requestEraWithoutDialog`) and its cancellation signal, so a dialog does not outlive the call; on
+ * 2026-07-28 also the echoed answers and state of a multi-round dialog (src/dialog.ts).
  */
-interface CallContext {
-  mcpReq: { envelope?: Readonly<Record<string, unknown>>; signal?: AbortSignal };
+type CallContext = ServerContext;
+
+/** Whether this instance serves 2026-07-28, where the dialog travels as `input_required`. */
+function servesMultiRound(server: McpServer): boolean {
+  return multiRoundEra(server.server.getNegotiatedProtocolVersion());
 }
 
-/** The revision that rules the dialog out for this request, from the connection or the request itself. */
+/** On a 2025 instance: the revision that rules the push-style dialog out for this request. */
 function dialogEra(server: McpServer, ctx: CallContext): string | undefined {
   return requestEraWithoutDialog(server.server.getNegotiatedProtocolVersion(), ctx.mcpReq.envelope);
 }
 
-/** `confirmPlan` for this request: the mode, the client's capabilities and the protocol revision. */
+/**
+ * `confirmPlan` for this request. On 2026-07-28 the client states its capabilities on every
+ * request, and those decide; on 2025 the ones it gave at `initialize`, and a request that brings a
+ * 2026 envelope to a 2025 instance is refused (`requestEraWithoutDialog`).
+ */
 function dialogPlan(server: McpServer, ctx: CallContext, mode: ConfirmMode): ConfirmPlan {
+  if (servesMultiRound(server)) return confirmPlan(mode, requestCanAsk(ctx));
   return confirmPlan(
     mode,
     server.server.getClientCapabilities()?.elicitation !== undefined,
@@ -193,21 +199,38 @@ function dialogPlan(server: McpServer, ctx: CallContext, mode: ConfirmMode): Con
   );
 }
 
+/**
+ * `binding`: what the action acts on beyond what the dialog's text shows (an unsubscribe's full
+ * endpoint URL, a bulk run's thread-to-endpoint list). On 2026-07-28 a yes counts only for the same
+ * text AND the same binding; on 2025 the question and the action happen in one run and it is unused.
+ */
 async function confirmWithUser(
   server: McpServer,
   ctx: CallContext,
   mode: ConfirmMode,
   message: string,
   refusal?: string,
+  binding?: unknown,
 ): Promise<boolean> {
   const plan = dialogPlan(server, ctx, mode);
   if (plan === "proceed") return false;
+  if (servesMultiRound(server)) {
+    if (plan === "refuse") {
+      throw new ToolError(
+        "declined_by_user",
+        refusal ??
+          "MAILWARDEN_CONFIRM=require, and this client cannot show a confirmation dialog (no elicitation support). Nothing was done.",
+      );
+    }
+    return roundOf(ctx).confirm(message, binding);
+  }
   const era = dialogEra(server, ctx);
   if (plan === "refuse" && era !== undefined) {
     throw new ToolError(
       "declined_by_user",
-      `This request uses MCP protocol ${era}, on which mailwarden cannot show its confirmation dialog yet, ` +
-        "and this action needs one here. Nothing was done.",
+      `This request carries MCP protocol ${era} metadata on a connection that opened on an earlier revision. ` +
+        "mailwarden cannot put its confirmation dialog on such a mixed connection, and this action needs one here. " +
+        "Nothing was done; a client that stays on one revision gets the dialog.",
     );
   }
   if (plan === "refuse") {
@@ -248,6 +271,11 @@ async function confirmWithUser(
   return true;
 }
 
+/**
+ * `server.registerTool` with the error envelope wrapped around the handler, so no tool can forget
+ * it, and with the multi-round dialog's round opened for every call (src/dialog.ts): a dialog that
+ * has to be asked on 2026-07-28 ends the round here as an `input_required` result, never as an error.
+ */
 function guarded(server: McpServer): McpServer["registerTool"] {
   const register = server.registerTool.bind(server);
   return ((name: string, config: unknown, cb: (...args: unknown[]) => unknown) =>
@@ -255,9 +283,13 @@ function guarded(server: McpServer): McpServer["registerTool"] {
       name as never,
       config as never,
       (async (...args: unknown[]) => {
+        // (args, ctx) for a tool with an input schema, (ctx) for one without.
+        const ctx = args[args.length - 1] as CallContext;
+        const round = beginRound(name, args.length > 1 ? args[0] : undefined, ctx);
         try {
           return await cb(...args);
         } catch (err) {
+          if (err instanceof NeedsConfirmation) return round.inputRequiredFor(err);
           return fail(await explainScopeFailure(err));
         }
       }) as never,
@@ -1466,6 +1498,9 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
               ctx,
               confirmMode,
               `Unsubscribe from mail sent by ${dialogText(info.from) || "this sender"}? mailwarden will send one opt-out request to ${new URL(endpoint).host}; a redirect from there (at most three) is followed and checked the same way.`,
+              undefined,
+              // The dialog names the host; the yes is for this exact URL.
+              endpoint,
             );
           },
         }),
@@ -1544,6 +1579,10 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
             `Send ${contacted.length} unsubscribe request${contacted.length === 1 ? "" : "s"}?\n` +
               contacted.join("\n") +
               "\nA redirect from one of these hosts (at most three) is followed and checked the same way.",
+            undefined,
+            // On 2026-07-28 the answer comes back in a new call that rehearses again: the yes holds
+            // only for the same thread-to-endpoint list the dialog was built from.
+            [...approved],
           );
         }
       }

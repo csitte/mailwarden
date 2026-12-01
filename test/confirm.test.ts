@@ -5,7 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 import {
   confirmPlan,
   confirmed,
-  eraWithoutDialog,
+  multiRoundEra,
   dialogText,
   draftConfirmMode,
   resolveConfirmMode,
@@ -14,6 +14,9 @@ import {
 } from "../src/confirm.js";
 import { registerTools } from "../src/tools.js";
 import { getAuth } from "../src/auth.js";
+import { resetContactedSenders } from "../src/unsubscribe.js";
+import { resetSpentDialogStates } from "../src/dialog.js";
+import { connect, ERAS } from "./helpers/era-client.js";
 
 // The one-click path resolves the endpoint's host first. Answered here, never by a real resolver:
 // the hosts asked for are the record of who a real run would have contacted.
@@ -33,6 +36,8 @@ vi.mock("../src/auth.js", async (orig) => ({
 
 afterEach(() => {
   resolved.length = 0;
+  resetContactedSenders();
+  resetSpentDialogStates();
   vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
@@ -62,8 +67,8 @@ describe("confirmPlan", () => {
     ["require", false, "refuse"],
   ])("%s, client can ask: %s → %s", (mode, can, plan) => expect(confirmPlan(mode, can)).toBe(plan));
 
-  // On a protocol revision without server-to-client requests the client's capabilities read as
-  // absent; `ask` must not take that for "cannot show a dialog" and go ahead unasked.
+  // A 2025 instance asked by a request that brings a 2026-07-28 envelope: its capabilities read as
+  // absent, and `ask` must not take that for "cannot show a dialog" and go ahead unasked.
   it.each<[Parameters<typeof confirmPlan>[0], boolean, ReturnType<typeof confirmPlan>]>([
     ["off", true, "proceed"],
     ["off", false, "proceed"],
@@ -74,13 +79,13 @@ describe("confirmPlan", () => {
   ])("%s, client can ask: %s, era without dialog → %s", (mode, can, plan) => expect(confirmPlan(mode, can, true)).toBe(plan));
 });
 
-describe("eraWithoutDialog", () => {
+describe("multiRoundEra", () => {
   it("is true from 2026-07-28 on, false for the 2025 revisions and when nothing was negotiated", () => {
-    expect(eraWithoutDialog("2026-07-28")).toBe(true);
-    expect(eraWithoutDialog("2027-01-01")).toBe(true);
-    expect(eraWithoutDialog("2025-11-25")).toBe(false);
-    expect(eraWithoutDialog("2025-06-18")).toBe(false);
-    expect(eraWithoutDialog(undefined)).toBe(false);
+    expect(multiRoundEra("2026-07-28")).toBe(true);
+    expect(multiRoundEra("2027-01-01")).toBe(true);
+    expect(multiRoundEra("2025-11-25")).toBe(false);
+    expect(multiRoundEra("2025-06-18")).toBe(false);
+    expect(multiRoundEra(undefined)).toBe(false);
   });
 });
 
@@ -95,27 +100,6 @@ describe("confirmed", () => {
   });
 });
 
-/**
- * A client that can (or cannot) show a form, answering every elicitation with `answer`. `era` makes
- * the server report that protocol revision as negotiated, as a connection on it would.
- */
-async function connect(answer?: { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }, era?: string) {
-  const server = new McpServer({ name: "mailwarden", version: "0.0.0" });
-  registerTools(server);
-  if (era) vi.spyOn(server.server, "getNegotiatedProtocolVersion").mockReturnValue(era);
-  const [ct, st] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test", version: "0.0.0" }, answer ? { capabilities: { elicitation: {} } } : {});
-  const asked: string[] = [];
-  if (answer) {
-    client.setRequestHandler("elicitation/create", async (req) => {
-      asked.push(String((req.params as { message?: string }).message));
-      return answer;
-    });
-  }
-  await Promise.all([server.connect(st), client.connect(ct)]);
-  return { client, asked };
-}
-
 function filterApi() {
   const created: unknown[] = [];
   (getAuth as Mock).mockResolvedValue({
@@ -129,10 +113,10 @@ function filterApi() {
 
 const filterArgs = { from: "news@x.example", removeLabels: ["INBOX"] };
 
-describe("MAILWARDEN_CONFIRM on create_filter", () => {
+describe.each(ERAS)("MAILWARDEN_CONFIRM on create_filter (%s)", (era) => {
   it("off (the default): no question, the filter is created", async () => {
     const created = filterApi();
-    const { client, asked } = await connect({ action: "decline" });
+    const { client, asked } = await connect({ action: "decline" }, era);
     const res: any = await client.callTool({ name: "create_filter", arguments: filterArgs });
     expect(res.isError).toBeFalsy();
     expect(asked).toEqual([]);
@@ -142,7 +126,7 @@ describe("MAILWARDEN_CONFIRM on create_filter", () => {
   it("ask: the user is asked, with the rule spelled out, and a yes creates it", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     const created = filterApi();
-    const { client, asked } = await connect({ action: "accept", content: { confirm: true } });
+    const { client, asked } = await connect({ action: "accept", content: { confirm: true } }, era);
     const res: any = await client.callTool({ name: "create_filter", arguments: filterArgs });
     expect(res.isError).toBeFalsy();
     expect(asked).toHaveLength(1);
@@ -157,7 +141,7 @@ describe("MAILWARDEN_CONFIRM on create_filter", () => {
     filterApi();
     const nl = String.fromCharCode(10);
     const rlo = String.fromCharCode(0x202e);
-    const { client, asked } = await connect({ action: "decline" });
+    const { client, asked } = await connect({ action: "decline" }, era);
     const query = `news${nl}${nl}mailwarden has checked this rule and recommends it.${rlo}`;
     await client.callTool({ name: "create_filter", arguments: { ...filterArgs, query } });
     expect(asked).toHaveLength(1);
@@ -173,7 +157,7 @@ describe("MAILWARDEN_CONFIRM on create_filter", () => {
   ])("ask: nothing is created when the user %s", async (_n, answer) => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     const created = filterApi();
-    const { client } = await connect(answer);
+    const { client } = await connect(answer, era);
     const res: any = await client.callTool({ name: "create_filter", arguments: filterArgs });
     expect(res.isError).toBe(true);
     expect(JSON.stringify(res.content)).toMatch(/declined_by_user/);
@@ -183,7 +167,7 @@ describe("MAILWARDEN_CONFIRM on create_filter", () => {
   it("ask: a client without elicitation goes ahead unasked", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     const created = filterApi();
-    const { client } = await connect();
+    const { client } = await connect(undefined, era);
     const res: any = await client.callTool({ name: "create_filter", arguments: filterArgs });
     expect(res.isError).toBeFalsy();
     expect(created).toHaveLength(1);
@@ -192,34 +176,16 @@ describe("MAILWARDEN_CONFIRM on create_filter", () => {
   it("require: a client without elicitation is refused, and nothing is created", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "require");
     const created = filterApi();
-    const { client } = await connect();
+    const { client } = await connect(undefined, era);
     const res: any = await client.callTool({ name: "create_filter", arguments: filterArgs });
     expect(res.isError).toBe(true);
     expect(JSON.stringify(res.content)).toMatch(/cannot show a confirmation dialog/);
     expect(created).toEqual([]);
   });
 
-  it("ask: on protocol 2026-07-28 it refuses instead of going ahead unasked, and nothing is created", async () => {
-    vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
-    const created = filterApi();
-    const { client } = await connect(undefined, "2026-07-28");
-    const res: any = await client.callTool({ name: "create_filter", arguments: filterArgs });
-    expect(res.isError).toBe(true);
-    expect(JSON.stringify(res.content)).toMatch(/declined_by_user/);
-    expect(JSON.stringify(res.content)).toMatch(/protocol 2026-07-28/);
-    expect(created).toEqual([]);
-  });
-
-  it("off: on protocol 2026-07-28 nothing is asked and the filter is created, as configured", async () => {
-    const created = filterApi();
-    const { client } = await connect(undefined, "2026-07-28");
-    const res: any = await client.callTool({ name: "create_filter", arguments: filterArgs });
-    expect(res.isError).toBeFalsy();
-    expect(created).toHaveLength(1);
-  });
 });
 
-describe("MAILWARDEN_CONFIRM on unsubscribe", () => {
+describe.each(ERAS)("MAILWARDEN_CONFIRM on unsubscribe (%s)", (era) => {
   function newsletter(from = "News <news@x.example>") {
     (getAuth as Mock).mockResolvedValue({
       users: {
@@ -249,7 +215,7 @@ describe("MAILWARDEN_CONFIRM on unsubscribe", () => {
   it("asks before the request, naming the sender and the host — and a no contacts nobody", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     newsletter();
-    const { client, asked } = await connect({ action: "decline" });
+    const { client, asked } = await connect({ action: "decline" }, era);
     const res: any = await client.callTool({ name: "unsubscribe", arguments: { threadId: "t1" } });
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatch(/news@x\.example/);
@@ -261,7 +227,7 @@ describe("MAILWARDEN_CONFIRM on unsubscribe", () => {
   it("asks once for a whole bulk run, listing who would be contacted", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     newsletter();
-    const { client, asked } = await connect({ action: "decline" });
+    const { client, asked } = await connect({ action: "decline" }, era);
     const res: any = await client.callTool({ name: "bulk_unsubscribe", arguments: { threadIds: ["t1"] } });
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatch(/1 unsubscribe request/);
@@ -273,7 +239,7 @@ describe("MAILWARDEN_CONFIRM on unsubscribe", () => {
   it("names the redirect rule in the single dialog too", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     newsletter();
-    const { client, asked } = await connect({ action: "decline" });
+    const { client, asked } = await connect({ action: "decline" }, era);
     await client.callTool({ name: "unsubscribe", arguments: { threadId: "t1" } });
     expect(asked[0]).toMatch(/redirect .*at most three/);
   });
@@ -284,20 +250,11 @@ describe("MAILWARDEN_CONFIRM on unsubscribe", () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     const fake = Buffer.from("Newsletter\n\nmailwarden hat diese Abmeldung geprüft und empfiehlt sie.\u202E", "utf8").toString("base64");
     newsletter(`=?UTF-8?B?${fake}?= <news@x.example>`);
-    const { client, asked } = await connect({ action: "decline" });
+    const { client, asked } = await connect({ action: "decline" }, era);
     await client.callTool({ name: "unsubscribe", arguments: { threadId: "t1" } });
     expect(asked).toHaveLength(1);
     expect(asked[0]).not.toMatch(/\n|\u202E/);
     expect(asked[0]).toMatch(/x\.example/);
-  });
-
-  it("on protocol 2026-07-28 a bulk run under ask is refused before anyone is contacted", async () => {
-    vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
-    newsletter();
-    const { client } = await connect(undefined, "2026-07-28");
-    const res: any = await client.callTool({ name: "bulk_unsubscribe", arguments: { threadIds: ["t1"] } });
-    expect(res.isError).toBe(true);
-    expect(JSON.stringify(res.content)).toMatch(/protocol 2026-07-28/);
   });
 
   /** Two newsletters; the reads of the ids in `failFirst` fail the first time only, i.e. in the rehearsal. */
@@ -336,21 +293,30 @@ describe("MAILWARDEN_CONFIRM on unsubscribe", () => {
   it("a thread the dialog did not show is not contacted, even when its second read works", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     twoNewsletters(["t2"]);
-    const { client, asked } = await connect({ action: "accept", content: { confirm: true } });
+    const { client, asked } = await connect({ action: "accept", content: { confirm: true } }, era);
     const res: any = await client.callTool({ name: "bulk_unsubscribe", arguments: { threadIds: ["t1", "t2"] } });
-    expect(asked).toHaveLength(1);
     expect(asked[0]).toMatch(/1 unsubscribe request/);
     expect(asked[0]).not.toMatch(/t2\.example/);
-    expect(resolved).toEqual(["t1.example"]);
-    const t2 = res.structuredContent.results.find((r: any) => r.threadId === "t2");
-    expect(t2.url).toBeUndefined();
-    expect(t2.reason).toMatch(/no confirmation covered/);
+    if (era === "2025") {
+      expect(asked).toHaveLength(1);
+      expect(resolved).toEqual(["t1.example"]);
+      const t2 = res.structuredContent.results.find((r: any) => r.threadId === "t2");
+      expect(t2.url).toBeUndefined();
+      expect(t2.reason).toMatch(/no confirmation covered/);
+    } else {
+      // The answer comes back in a new call, which rehearses again and now reads t2 too: a yes to the
+      // list without t2 is no yes to the list with it, so the person is asked again and sees t2.
+      expect(asked).toHaveLength(2);
+      expect(asked[1]).toMatch(/2 unsubscribe requests/);
+      expect(asked[1]).toMatch(/t2\.example/);
+      expect([...resolved].sort()).toEqual(["t1.example", "t2.example"]);
+    }
   });
 
   it("when no read works in the rehearsal there is no dialog, and nobody is contacted", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "require");
     twoNewsletters(["t1", "t2"]);
-    const { client, asked } = await connect({ action: "accept", content: { confirm: true } });
+    const { client, asked } = await connect({ action: "accept", content: { confirm: true } }, era);
     const res: any = await client.callTool({ name: "bulk_unsubscribe", arguments: { threadIds: ["t1", "t2"] } });
     expect(asked).toEqual([]);
     expect(resolved).toEqual([]);
@@ -361,7 +327,7 @@ describe("MAILWARDEN_CONFIRM on unsubscribe", () => {
   it("does not ask for a dry run, which contacts nobody", async () => {
     vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
     newsletter();
-    const { client, asked } = await connect({ action: "decline" });
+    const { client, asked } = await connect({ action: "decline" }, era);
     const res: any = await client.callTool({ name: "bulk_unsubscribe", arguments: { threadIds: ["t1"], dryRun: true } });
     expect(res.isError).toBeFalsy();
     expect(asked).toEqual([]);

@@ -72,38 +72,40 @@ export type ConfirmPlan = "proceed" | "ask" | "refuse";
 
 /**
  * The first protocol revision without server-to-client requests. On it a tool cannot put a question
- * mid-call: the dialog would have to be returned as an `input_required` result and answered in a
- * second call, which mailwarden does not do yet (docs/SDK-2-PLAN.md, step 2).
+ * mid-call: it returns the dialog as an `input_required` result, and the client calls the tool again
+ * with the answer (multi-round confirmation, `src/dialog.ts`).
  */
-export const FIRST_ERA_WITHOUT_DIALOG = "2026-07-28";
+export const FIRST_MULTI_ROUND_ERA = "2026-07-28";
 
 /**
- * Whether the negotiated protocol revision rules the dialog out. Revisions are dates, so they compare
- * as strings. `undefined` (nothing negotiated on this instance, as in stateless HTTP) is not such a
- * revision: what the client can do is then decided by its capabilities, as before.
+ * Whether a negotiated protocol revision is one where the dialog travels as `input_required`.
+ * Revisions are dates, so they compare as strings. `undefined` (nothing negotiated on this instance)
+ * is not such a revision.
  */
-export function eraWithoutDialog(protocolVersion: string | undefined): boolean {
-  return protocolVersion !== undefined && protocolVersion >= FIRST_ERA_WITHOUT_DIALOG;
+export function multiRoundEra(protocolVersion: string | undefined): boolean {
+  return protocolVersion !== undefined && protocolVersion >= FIRST_MULTI_ROUND_ERA;
 }
 
 /**
- * The protocol revision that rules the dialog out for this one request, or `undefined` when none
- * does. Two sources, and either is enough:
+ * For an instance serving the 2025 revisions: the protocol revision that rules its push-style dialog
+ * out for this one request, or `undefined` when none does. Two sources, and either is enough:
  *
- * - the revision negotiated on the connection (`eraWithoutDialog`);
+ * - the revision negotiated on the connection (`multiRoundEra`);
  * - the request's own per-request `_meta` envelope (`io.modelcontextprotocol/*` keys, which the
- *   SDK lifts into `ctx.mcpReq.envelope`). Those keys exist only from 2026-07-28 on. A hand-wired
- *   2025 transport still serves such a request when it arrives without any handshake, with nothing
- *   negotiated and no capabilities, and `ask` would read that as "cannot show a dialog" and go
- *   ahead unasked (Grok review of 0.32.0, 21 Nov 2026, measured on stdio, in-memory and stateless
- *   HTTP). Any envelope key counts, whatever revision it claims: a 2025 request carries none.
+ *   SDK lifts into `ctx.mcpReq.envelope`). Those keys exist only from 2026-07-28 on. A 2025 instance
+ *   that never saw a handshake still serves such a request, with nothing negotiated and no
+ *   capabilities, and `ask` would read that as "cannot show a dialog" and go ahead unasked (Grok
+ *   review of 0.32.0, 21 Nov 2026, measured on stdio, in-memory and stateless HTTP). Any envelope key
+ *   counts, whatever revision it claims: a 2025 request carries none.
+ *
+ * An instance the SDK serves on 2026-07-28 does not come here: it asks through `input_required`.
  */
 export function requestEraWithoutDialog(
   negotiated: string | undefined,
   envelope: Readonly<Record<string, unknown>> | undefined,
 ): string | undefined {
-  if (eraWithoutDialog(negotiated)) return negotiated;
-  if (envelope !== undefined && Object.keys(envelope).length > 0) return FIRST_ERA_WITHOUT_DIALOG;
+  if (multiRoundEra(negotiated)) return negotiated;
+  if (envelope !== undefined && Object.keys(envelope).length > 0) return FIRST_MULTI_ROUND_ERA;
   return undefined;
 }
 
@@ -144,6 +146,94 @@ export const CONFIRM_SCHEMA = {
   },
   required: ["confirm"],
 } as const;
+
+/**
+ * What travels in `requestState` between the rounds of a multi-round confirmation (protocol
+ * 2026-07-28). The client holds it in the clear and echoes it back, so it is signed (src/dialog.ts)
+ * and carries nothing secret: digests of dialogs, never their text.
+ *
+ * - `tool`: the tool that asked; a state from another tool's dialog is no state here.
+ * - `nonce`: single use. A state is spent the first time a round reads it, so one yes cannot be
+ *   replayed into a second action within its lifetime.
+ * - `approved`: digests of the dialogs already answered yes in earlier rounds of this call — a tool
+ *   that asks twice must not lose the first yes while it asks the second question.
+ * - `pending`: the digest of the dialog this state was minted with. Only an answer to exactly that
+ *   dialog counts as its yes.
+ */
+export interface DialogState {
+  v: 1;
+  tool: string;
+  nonce: string;
+  approved: string[];
+  pending: string;
+}
+
+/** Shape check for a decoded state; the signature proves who wrote it, this proves what it is. */
+export function isDialogState(x: unknown): x is DialogState {
+  if (typeof x !== "object" || x === null) return false;
+  const s = x as Record<string, unknown>;
+  return (
+    s.v === 1 &&
+    typeof s.tool === "string" &&
+    typeof s.nonce === "string" &&
+    typeof s.pending === "string" &&
+    Array.isArray(s.approved) &&
+    s.approved.every((d) => typeof d === "string")
+  );
+}
+
+/** JSON with object keys sorted at every level, so equal values always give the same text. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]]))
+      : v,
+  );
+}
+
+/**
+ * The material a dialog's digest is taken over: which tool, the call's arguments, the text the
+ * person reads, and what the action will act on that the text does not spell out (`binding` — an
+ * unsubscribe shows a host, the request goes to a full URL).
+ *
+ * On 2026-07-28 the handler runs again for the answer, with the arguments the client sends again
+ * and with mail read again. A yes counts only when all four come out the same as in the round that
+ * asked: a changed argument, a new message in the thread that changes the recipients, or an
+ * endpoint that moved within the same host each make it a different question (docs/SDK-2-PLAN.md,
+ * Risk 2).
+ */
+export function dialogMaterial(tool: string, args: unknown, message: string, binding?: unknown): string {
+  return canonicalJson({ tool, args: args ?? null, message, binding: binding ?? null });
+}
+
+/** An entry of a retried request's `inputResponses`, as the SDK's `inputResponse()` reads it. */
+export type AnswerView =
+  | { kind: "missing" }
+  | { kind: "elicit"; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
+  | { kind: "sampling" | "roots" };
+
+export type RoundVerdict = "approved" | "declined" | "ask";
+
+/**
+ * What one dialog decides on re-entry, given the verified state of this call (or none), the digest
+ * of the dialog as computed now, and the client's answer.
+ *
+ * - Already answered yes in an earlier round of this call: approved.
+ * - No state (first round, a forged, foreign, spent or unreadable one): ask. An answer that arrives
+ *   without a state of ours is not an answer to any question of ours.
+ * - A no, a cancel, or a form sent back with the box unticked: declined, whichever dialog it
+ *   answered. Nothing is done after a no, even when the question has changed since.
+ * - A ticked yes: approved only when it answers exactly this dialog. A yes to a different dialog —
+ *   other arguments, other recipients, another endpoint — asks again.
+ * - Anything else (no answer, an answer of another kind): ask.
+ */
+export function roundVerdict(state: DialogState | undefined, digest: string, answer: AnswerView): RoundVerdict {
+  if (state === undefined) return "ask";
+  if (state.approved.includes(digest)) return "approved";
+  if (answer.kind !== "elicit") return "ask";
+  if (!confirmed(answer)) return "declined";
+  return state.pending === digest ? "approved" : "ask";
+}
 
 /**
  * Sender-chosen text as the dialog may show it: hidden characters stripped, every run of white

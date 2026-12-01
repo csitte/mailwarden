@@ -1,4 +1,4 @@
-import { CliError } from "./cli.js";
+import { CliError, debugEnabled } from "./cli.js";
 import { resolveEnabledTiers } from "./tiers.js";
 import { timingSafeEqual } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -134,19 +134,23 @@ export function bearerAuthorized(bearer: string | undefined, header: string | un
 }
 
 /**
- * Stateless mode: a fresh McpServer + transport per request — a single shared
- * McpServer must NOT be connect()ed to concurrent transports, since each
- * connect() replaces the previous transport and cross-wires in-flight requests.
+ * Stateless: the SDK's `createMcpHandler` builds a fresh McpServer from the factory for every
+ * request — a single shared McpServer must NOT serve concurrent requests, since each connect()
+ * replaces the previous transport and cross-wires in-flight requests. It serves both protocol eras:
+ * a 2026-07-28 request on its own (the dialog travels as `input_required`, and the answer comes back
+ * in a new request, so for the first time a dialog can work over HTTP — src/dialog.ts), a 2025
+ * request through the stateless fallback, as before (no dialog: a per-request instance never saw
+ * the client's `initialize`).
  *
- * Express/transport wiring (like index.ts) is covered by the manual MCP smoke
- * test, not vitest — the security *policy* it applies lives in the pure helpers
- * above, which are unit-tested.
+ * Host and bearer checks stay in front, in our Express app; the handler itself checks neither.
+ *
+ * Express wiring (like index.ts) is covered by the manual MCP smoke test, not vitest — the
+ * security *policy* it applies lives in the pure helpers above, which are unit-tested.
  */
 /* v8 ignore start */
 export async function startHttp(makeServer: () => McpServer): Promise<void> {
-  const { NodeStreamableHTTPServerTransport } = await import(
-    "@modelcontextprotocol/node"
-  );
+  const { toNodeHandler } = await import("@modelcontextprotocol/node");
+  const { createMcpHandler } = await import("@modelcontextprotocol/server");
   const express = (await import("express")).default;
 
   const cfg = readHttpConfig();
@@ -166,23 +170,21 @@ export async function startHttp(makeServer: () => McpServer): Promise<void> {
     next();
   });
 
+  const mcp = toNodeHandler(
+    createMcpHandler(() => makeServer(), {
+      legacy: "stateless",
+      onerror: (err) => {
+        if (debugEnabled(process.env)) console.error("mailwarden (http):", err);
+      },
+    }),
+  );
+
   app.post("/mcp", async (req, res) => {
     if (!bearerAuthorized(cfg.bearer, req.headers.authorization)) {
       res.status(401).json({ error: "unauthorized" });
       return;
     }
-    const server = makeServer();
-    const transport = new NodeStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableDnsRebindingProtection: isLoopbackHost(cfg.host),
-      allowedHosts: [...allowedHosts],
-    });
-    res.on("close", () => {
-      void transport.close();
-      void server.close();
-    });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, req.body);
+    await mcp(req, res, req.body);
   });
 
   app.listen(cfg.port, cfg.host, () =>

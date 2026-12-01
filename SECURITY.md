@@ -150,20 +150,30 @@ An email tries to get the assistant to mass-delete or mislabel mail.
   dialog listed for it, at most once, so a thread the dry run could not read, or a second thread of a
   sender whose first request failed, is reported and not contacted (since the release after 0.31.2;
   before, the real run acted on its own reads). Redirects from there are followed and vetted as above.
-  The dialog is a server-to-client request, which MCP protocol 2026-07-28 no longer has. mailwarden
-  therefore speaks the 2025 revisions only: it answers a client's `server/discover` probe with "method
-  not found" (over HTTP, a probe that already carries the 2026-07-28 version header gets HTTP 400
-  instead), and the client falls back to the 2025 handshake (Claude Code 2.1.318 does, measured
-  17 November 2026). Where a request is on 2026-07-28 regardless, `ask` and `require` both refuse
-  instead of proceeding: on that revision the client's capabilities read as absent, and `ask` would
-  otherwise go ahead unasked. The guard reads two things, and either is enough: the revision the
-  connection negotiated, and the request's own per-request `_meta` envelope. The second one is a
-  current path, not only a future one: the hand-wired transports serve a `tools/call` that carries
-  that envelope without any handshake (stdio, and stateless HTTP without the version header), and
-  until the release after 0.31.2 such a request went ahead unasked under `ask` (found in the review
-  of 21 November 2026). A 2025 request on an instance that negotiated nothing (stateless HTTP) keeps
-  the behaviour it always had: no capabilities are known there, so `ask` proceeds unasked, in effect
-  `off`, and `require` refuses. Tests hold all of it in place on the real transports.
+  **Both protocol eras carry the dialog.** On the 2025 revisions it is a server-to-client request,
+  answered within the call. MCP 2026-07-28 has no such requests: there the tool answers the first
+  call with an `input_required` result that carries the form, the client shows it and calls the tool
+  again with the answer. That second call arrives with arguments, answer and state all sent by the
+  client, and the handler runs again from the start, mail read again included. So a yes counts only
+  for the question it answered: the state the client echoes is signed (HMAC-SHA256 under a key that
+  exists only in the running process), names the tool, is good for one round and for ten minutes,
+  and carries a digest of what the person saw — tool, every argument, the dialog's text, and what
+  the action acts on beyond that text (an unsubscribe's exact URL, a bulk run's thread-to-endpoint
+  list). If any of it comes out different on the second call (a changed argument, a new message
+  that changes a draft's recipients, an opt-out URL that moved within the same host), the yes
+  counts for nothing and the person is asked again; a no counts as a no whatever it answered. The
+  state carries digests only, never the dialog's text. Between the rounds nothing is held: an
+  unsubscribe's sender is reserved again only when the answer is in. On 2026-07-28 the client
+  states its capabilities on every request, so `ask` and `require` decide per request, as they do
+  on 2025; the SDK rejects a 2026 request that leaves them out. Over HTTP this is the first dialog
+  that works at all: a 2025 request there reaches a fresh server instance that never saw the
+  client's handshake, so no capabilities are known, `ask` proceeds unasked (in effect `off`) and
+  `require` refuses, as it always has. One mixed case is refused under both `ask` and `require`: a
+  connection that opened on 2025 and then sends a request with a 2026-07-28 envelope, where `ask`
+  would otherwise read unknown capabilities as "cannot ask" (found in the review of 21 November 2026,
+  when it was the path every such request took; since the release after 0.34.0 the SDK serves a
+  request that opens with the envelope on 2026-07-28 and asks). Tests hold all of it on the real
+  serving entries, the re-entry cases one by one (`test/dialog.test.ts`).
 - **A preview that binds the write.** A `bulk_modify` dry run returns a `previewToken`; the write that
   carries it acts on exactly the previewed messages and refuses a reworded query or a different
   label change, so the set a user agreed to is the set that changes.

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **MCP protocol 2026-07-28, confirmation dialogs included.** stdio and HTTP are now served by the
+  SDK's own entries (`serveStdio`, `createMcpHandler`), which take the protocol era from the
+  client's opening: a client that probes with `server/discover` gets 2026-07-28, one that sends
+  `initialize` gets the 2025 revisions as before. Claude Code 2.1.332 probes, so it now runs on
+  2026-07-28 (measured 1 December 2026). Until now mailwarden answered the probe with "method not
+  found" and every client fell back to 2025, because on 2026-07-28 a tool cannot ask mid-call.
+  Every dialog (`create_filter`, `unsubscribe`, `bulk_unsubscribe`, `create_draft`, `update_draft`)
+  now runs on both eras: on 2026-07-28 as an `input_required` result that the client answers by
+  calling the tool again. That second call is checked against the first: the echoed state is
+  signed with a key that only the running process holds, good for one round and ten minutes, and
+  bound to a digest of the tool, every argument, the dialog's text and what the action reaches
+  beyond that text (an unsubscribe's exact URL, a bulk run's thread-to-endpoint list). A yes to a
+  question that came out different the second time is no yes, and the person is asked again; a no
+  stays a no. On 2025 the dialog is unchanged, push-style, with its ten-minute wait. Over HTTP a
+  2026-07-28 client gets the dialog, the first time a dialog works there at all; a 2025 request over
+  HTTP behaves as before (no capabilities known, so `ask` proceeds and `require` refuses).
+  `docs/SDK-2-PLAN.md` step 2; the draft flow was not split into prepare and commit, so on
+  2026-07-28 the Gmail reads before a dialog happen once per round.
+
 ## [0.34.0] - 2026-11-25
 
 ### Added
