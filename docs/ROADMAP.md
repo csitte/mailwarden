@@ -65,14 +65,24 @@ recorded per version in [`CHANGELOG.md`](../CHANGELOG.md) — this file only kee
 
 ## Next
 
-1. **MCP SDK v2 / spec 2026-07-28** — `@modelcontextprotocol/server` 2.x (stateless core,
-   `server/discover`, Zod 4), tracked in [issue #8](https://github.com/csitte/mailwarden/issues/8).
-   Planned in [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md) as two steps. Step 1 (the SDK swap, held at
-   the 2025 protocol revisions so the confirmation dialogs keep working) shipped in 0.32.0. Step 2
-   (the dialogs as `input_required`, and serving 2026-07-28) was built on 1 December 2026 and
-   shipped in 0.35.0.
+From the comparison of 4 December 2026:
 
-That is the whole list, and the short list is the finding rather than an omission. The September
+1. **A write scope that cannot send, if Google has one.** Google's Gmail MCP reference names scopes
+   its scope list does not — `gmail.messages.modify`, `gmail.modify.restricted` among them. If one
+   relabels and trashes but cannot call `messages.send`, the `manage` tier asks for it instead of
+   `gmail.modify`, and the no-send promise holds at the token as well as at the tool surface.
+   `scripts/probe-scopes.mjs` measures it; the measurement needs one browser consent per scope.
+2. **Text from PDF attachments** in `read_attachment`, which refuses PDFs today.
+3. **An undo that outlives the conversation** — a local record of the label changes mailwarden
+   made, so that "undo what you did this morning" works after the session that did it ended
+   (`TrainedLoop/mailhub-mcp` and `obeddiaz/safe-mail-mcp` keep one). Today `undo: true` returns
+   the inverse to the caller and keeps nothing. A record on disk would be local state beyond the
+   token, which the design has so far ruled out.
+
+Shipped: MCP SDK v2 / spec 2026-07-28 (step 1 in 0.32.0, step 2 in 0.35.0, see
+[`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)).
+
+Until that round the list held one entry, and the short list was the finding rather than an omission. The September
 2026 survey turned up no capability gap worth closing: of the five servers in the README's
 comparison table, none has snooze, none re-verifies a search result against live labels, none reads
 `Authentication-Results`. (This sentence also said that none declares an `outputSchema` on more
