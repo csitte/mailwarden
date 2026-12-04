@@ -92,6 +92,11 @@ describe("isLoopbackHost", () => {
     for (const h of ["127.0.0.1", "localhost", "::1"]) expect(isLoopbackHost(h)).toBe(true);
     for (const h of ["0.0.0.0", "10.0.0.5", "example.com"]) expect(isLoopbackHost(h)).toBe(false);
   });
+  // Review 949, MW07: a bind to 127.0.0.2 used to switch the Host check off.
+  it("counts all of 127.0.0.0/8 and any case of localhost", () => {
+    for (const h of ["127.0.0.2", "127.255.255.254", "LOCALHOST", "[::1]"]) expect(isLoopbackHost(h)).toBe(true);
+    for (const h of ["127.0.0", "1127.0.0.1", "127.0.0.1.example", "128.0.0.1"]) expect(isLoopbackHost(h)).toBe(false);
+  });
 });
 
 describe("buildAllowedHosts", () => {
@@ -114,6 +119,12 @@ describe("hostHeaderAllowed — DNS-rebinding defense", () => {
   it("accepts a loopback Host header", () => {
     expect(hostHeaderAllowed(c, allowed, "127.0.0.1:8787")).toBe(true);
     expect(hostHeaderAllowed(c, allowed, "localhost:8787")).toBe(true);
+  });
+  it("compares Host case-insensitively (RFC 9110), so an upper-case spelling is the same origin", () => {
+    expect(hostHeaderAllowed(c, allowed, "LOCALHOST:8787")).toBe(true);
+    const other = cfg({ host: "127.0.0.2" });
+    expect(hostHeaderAllowed(other, buildAllowedHosts(other), "127.0.0.2:8787")).toBe(true);
+    expect(hostHeaderAllowed(other, buildAllowedHosts(other), "attacker.example")).toBe(false);
   });
   it("rejects an attacker Host header on a loopback bind (rebinding)", () => {
     expect(hostHeaderAllowed(c, allowed, "attacker.example")).toBe(false);

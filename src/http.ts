@@ -2,6 +2,7 @@ import { CliError, debugEnabled } from "./cli.js";
 import { resolveEnabledTiers } from "./tiers.js";
 import { timingSafeEqual } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { ErrorRequestHandler } from "express";
 
 /**
  * Streamable HTTP transport for remote hosting (VPS / claude.ai custom connector).
@@ -55,8 +56,19 @@ export function readHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig
   };
 }
 
+/**
+ * The whole of 127.0.0.0/8 is loopback, not just 127.0.0.1: a bind to 127.0.0.2 is reachable by a
+ * rebinding browser just the same, and used to switch the Host check off (review 949, MW07).
+ */
 export function isLoopbackHost(host: string): boolean {
-  return host === "127.0.0.1" || host === "localhost" || host === "::1";
+  const h = host.toLowerCase();
+  return h === "localhost" || h === "::1" || h === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(h);
+}
+
+/** `host:port` as a Host header spells it: an IPv6 literal in brackets, a name in lower case. */
+function hostPort(host: string, port: number): string {
+  const h = host.toLowerCase();
+  return h.includes(":") && !h.startsWith("[") ? `[${h}]:${port}` : `${h}:${port}`;
 }
 
 /** Throws with an actionable message when `--http` would expose an unauthenticated endpoint. */
@@ -104,8 +116,8 @@ export function buildAllowedHosts(cfg: HttpConfig): Set<string> {
     `localhost:${cfg.port}`,
     `[::1]:${cfg.port}`,
   ]);
-  if (!isLoopbackHost(cfg.host)) hosts.add(`${cfg.host}:${cfg.port}`);
-  for (const h of cfg.extraAllowedHosts) hosts.add(h);
+  hosts.add(hostPort(cfg.host, cfg.port));
+  for (const h of cfg.extraAllowedHosts) hosts.add(h.toLowerCase());
   return hosts;
 }
 
@@ -125,7 +137,8 @@ export function hostHeaderAllowed(
   // the SDK transport used until step 2 of docs/SDK-2-PLAN.md did so (enableDnsRebindingProtection),
   // and the serving entry that replaced it checks no Host at all, so this is now the only check.
   if (!hostHeader) return false;
-  return allowed.has(hostHeader);
+  // Host names are case-insensitive (RFC 9110 4.2.3); `LOCALHOST:8787` is the same origin.
+  return allowed.has(hostHeader.toLowerCase());
 }
 
 /** Constant-time bearer comparison so the token can't be guessed byte-by-byte via timing. */
@@ -145,25 +158,21 @@ export function bearerAuthorized(bearer: string | undefined, header: string | un
  * request through the stateless fallback, as before (no dialog: a per-request instance never saw
  * the client's `initialize`).
  *
- * Host and bearer checks stay in front, in our Express app; the handler itself checks neither.
- *
- * Express wiring (like index.ts) is covered by the manual MCP smoke test, not vitest — the
- * security *policy* it applies lives in the pure helpers above, which are unit-tested.
+ * Host and bearer checks stay in front, in our Express app; the handler itself checks neither, so
+ * these two are the only line (the SDK transport replaced in step 2 had a second Host check). Both
+ * run BEFORE the body is parsed: an unauthenticated client must not reach the JSON parser, whose
+ * failure page in a non-production Express carries a stack trace with install paths (review 949,
+ * MW04). The app is built here without a port, so test/http-app.test.ts drives the real wiring
+ * (review 949, MW01: before, switching either check off left every test green).
  */
-/* v8 ignore start */
-export async function startHttp(makeServer: () => McpServer): Promise<void> {
+export async function createHttpApp(cfg: HttpConfig, makeServer: () => McpServer) {
   const { toNodeHandler } = await import("@modelcontextprotocol/node");
   const { createMcpHandler } = await import("@modelcontextprotocol/server");
   const express = (await import("express")).default;
-
-  const cfg = readHttpConfig();
-  assertAuthConfigured(cfg);
-  const fenceWarning = downloadFenceWarning();
-  if (fenceWarning) console.error(fenceWarning);
   const allowedHosts = buildAllowedHosts(cfg);
 
   const app = express();
-  app.use(express.json({ limit: "1mb" })); // MCP requests are small; cap the body to bound abuse
+  app.disable("x-powered-by");
 
   app.use((req, res, next) => {
     if (!hostHeaderAllowed(cfg, allowedHosts, req.headers.host)) {
@@ -172,6 +181,16 @@ export async function startHttp(makeServer: () => McpServer): Promise<void> {
     }
     next();
   });
+
+  app.use((req, res, next) => {
+    if (!bearerAuthorized(cfg.bearer, req.headers.authorization)) {
+      res.status(401).json({ error: "unauthorized" });
+      return;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: "1mb" })); // MCP requests are small; cap the body to bound abuse
 
   const mcp = toNodeHandler(
     createMcpHandler(() => makeServer(), {
@@ -183,13 +202,31 @@ export async function startHttp(makeServer: () => McpServer): Promise<void> {
   );
 
   app.post("/mcp", async (req, res) => {
-    if (!bearerAuthorized(cfg.bearer, req.headers.authorization)) {
-      res.status(401).json({ error: "unauthorized" });
-      return;
-    }
     await mcp(req, res, req.body);
   });
 
+  // Express's default error page prints the stack outside production; answer with the status alone.
+  const errors: ErrorRequestHandler = (err, _req, res, next) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const status = (err as { status?: unknown } | undefined)?.status;
+    const code = typeof status === "number" && status >= 400 && status < 500 ? status : 500;
+    res.status(code).json({ error: code === 500 ? "internal error" : "bad request" });
+  };
+  app.use(errors);
+
+  return app;
+}
+
+/* v8 ignore start */
+export async function startHttp(makeServer: () => McpServer): Promise<void> {
+  const cfg = readHttpConfig();
+  assertAuthConfigured(cfg);
+  const fenceWarning = downloadFenceWarning();
+  if (fenceWarning) console.error(fenceWarning);
+  const app = await createHttpApp(cfg, makeServer);
   app.listen(cfg.port, cfg.host, () =>
     console.error(`mailwarden MCP server (HTTP) on http://${cfg.host}:${cfg.port}/mcp`),
   );

@@ -2,9 +2,9 @@ import { describe, it, expect, vi, afterEach, type Mock } from "vitest";
 import http from "node:http";
 import { PassThrough } from "node:stream";
 import type { AddressInfo } from "node:net";
-import { McpServer, InMemoryTransport, createMcpHandler } from "@modelcontextprotocol/server";
+import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createHttpApp } from "../src/http.js";
 import { Client } from "@modelcontextprotocol/client";
 import { requestEraWithoutDialog } from "../src/confirm.js";
 import { resetSpentDialogStates } from "../src/dialog.js";
@@ -129,17 +129,19 @@ async function overStdio(request: object): Promise<string> {
   return out;
 }
 
-/** An HTTP endpoint served as src/http.ts serves it; returns a poster with a 2026-07-28 request's headers. */
+/**
+ * The HTTP endpoint src/http.ts serves (its own app, not a copy of its wiring: review 949, MW01);
+ * returns a poster with a 2026-07-28 request's headers.
+ */
 async function httpEndpoint(): Promise<(request: { method: string; params: { name: string } }) => Promise<string>> {
-  const handler = toNodeHandler(createMcpHandler(server, { legacy: "stateless" }));
-  const srv = http.createServer(async (req, res) => {
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    await handler(req, res, JSON.parse(body));
-  });
+  const srv = http.createServer();
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
-  closeHttp = () => new Promise((r) => srv.close(() => r()));
   const port = (srv.address() as AddressInfo).port;
+  srv.on(
+    "request",
+    await createHttpApp({ port, host: "127.0.0.1", bearer: undefined, allowNoToken: true, extraAllowedHosts: [] }, server),
+  );
+  closeHttp = () => new Promise((r) => srv.close(() => r()));
   return (request) => postTo(port, request);
 }
 
