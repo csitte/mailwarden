@@ -289,7 +289,7 @@ describe("saveReplyDraft with attachments", () => {
     const { gmail, created } = fake();
     const confirm = vi.fn(async () => true);
     const r = await saveReplyDraft(gmail, { threadId: "t1", body: "Anbei", attachments: [{ path: "foto1.jpg" }] }, "off", confirm, false, readFile);
-    expect(confirm).toHaveBeenCalledWith("require", expect.stringContaining("foto1.jpg (8 bytes, new, from the file foto1.jpg on this computer)"));
+    expect(confirm).toHaveBeenCalledWith("require", expect.stringContaining("foto1.jpg (8 bytes, new, from the file foto1.jpg on this computer)"), expect.any(Array));
     expect(r.attachments).toEqual([{ filename: "foto1.jpg", mimeType: "image/jpeg", bytes: 8, source: "file" }]);
     expect(r.attachmentBytes).toBe(8);
     expect(r.newRecipients).toEqual([]);
@@ -311,7 +311,7 @@ describe("saveReplyDraft with attachments", () => {
     // A renamed file is still named by its real path in the dialog: a name alone could disguise any file.
     const asked = vi.fn(async () => true);
     await saveReplyDraft(gmail, { threadId: "t1", body: "x", attachments: [{ path: "scan.pdf", filename: "photo.jpg" }] }, "off", asked, false, readFile);
-    expect(asked).toHaveBeenCalledWith("require", expect.stringContaining("photo.jpg (4 bytes, new, from the file scan.pdf on this computer)"));
+    expect(asked).toHaveBeenCalledWith("require", expect.stringContaining("photo.jpg (4 bytes, new, from the file scan.pdf on this computer)"), expect.any(Array));
     await expect(
       saveReplyDraft(gmail, { threadId: "t1", body: "x", attachments: [{ path: "scan.pdf", filename: "x.exe" }] }, "off", vi.fn(async () => true), false, readFile),
     ).rejects.toThrow(/refuses to send/);
@@ -321,7 +321,7 @@ describe("saveReplyDraft with attachments", () => {
     const { gmail, fetched } = fake();
     const confirm = vi.fn(async () => false);
     const r = await saveReplyDraft(gmail, { threadId: "t1", body: "x", attachments: [{ fromMessage: "m1", filename: "Foto.jpg" }] }, "off", confirm);
-    expect(confirm).toHaveBeenCalledWith("off", expect.stringContaining("Foto.jpg (7 bytes, from a mail in the thread)"));
+    expect(confirm).toHaveBeenCalledWith("off", expect.stringContaining("Foto.jpg (7 bytes, from a mail in the thread)"), expect.any(Array));
     expect(fetched).toEqual(["m1/fresh-1"]);
     expect(r.attachments).toEqual([{ filename: "Foto.jpg", mimeType: "image/jpeg", bytes: 7, source: "message" }]);
   });
@@ -331,7 +331,7 @@ describe("saveReplyDraft with attachments", () => {
     const { gmail } = fake();
     const confirm = vi.fn(async () => true);
     await saveReplyDraft(gmail, { threadId: "t1", body: "x", attachments: [{ fromMessage: "m3", filename: "Gehaltszettel.pdf" }] }, "off", confirm);
-    expect(confirm).toHaveBeenCalledWith("require", expect.stringContaining("from a mail in the thread that never went to ann@example.org"));
+    expect(confirm).toHaveBeenCalledWith("require", expect.stringContaining("from a mail in the thread that never went to ann@example.org"), expect.any(Array));
   });
 
   it("the owner's own address does not count as one the mail never reached, and the self opt-in does not cover Ann", async () => {
@@ -343,10 +343,10 @@ describe("saveReplyDraft with attachments", () => {
       "off",
       confirm,
     );
-    expect(confirm).toHaveBeenCalledWith("off", expect.not.stringContaining("never went"));
+    expect(confirm).toHaveBeenCalledWith("off", expect.not.stringContaining("never went"), expect.any(Array));
     const optedIn = vi.fn(async () => true);
     await saveReplyDraft(gmail, { threadId: "t1", body: "x", attachments: [{ fromMessage: "m3", filename: "Gehaltszettel.pdf" }] }, "off", optedIn, true);
-    expect(optedIn).toHaveBeenCalledWith("require", expect.any(String));
+    expect(optedIn).toHaveBeenCalledWith("require", expect.any(String), expect.any(Array));
   });
 
   it("stops at the size limit before fetching the bytes of a mail's attachment", async () => {
@@ -400,7 +400,7 @@ describe("saveReplyDraft with attachments", () => {
     const { gmail } = fake();
     const confirm = vi.fn(async () => true);
     await saveReplyDraft(gmail, { threadId: "t1", body: "x", attachments: [{ path: "foto1.jpg" }] }, "off", confirm, true, readFile);
-    expect(confirm).toHaveBeenCalledWith("require", expect.any(String));
+    expect(confirm).toHaveBeenCalledWith("require", expect.any(String), expect.any(Array));
   });
 });
 
@@ -423,7 +423,7 @@ describe("saveNewDraft with attachments", () => {
         selfWithoutDialog: optIn,
         readFile,
       });
-      expect(confirm, String(optIn)).toHaveBeenCalledWith(mode, expect.any(String));
+      expect(confirm, String(optIn)).toHaveBeenCalledWith(mode, expect.any(String), expect.any(Array));
     }
   });
 
@@ -434,7 +434,7 @@ describe("saveNewDraft with attachments", () => {
       selfWithoutDialog: true,
       readFile,
     });
-    expect(confirm).toHaveBeenCalledWith("require", expect.any(String));
+    expect(confirm).toHaveBeenCalledWith("require", expect.any(String), expect.any(Array));
   });
 
   it("refuses `kept` outside update_draft", async () => {
@@ -450,7 +450,7 @@ describe("reviseDraft with attachments — omitted keeps, a list replaces", () =
     const { gmail, updated, fetched } = fake();
     const confirm = vi.fn(async () => false);
     const r = await reviseDraft(gmail, { draftId: "r1", messageId: "dm1", body: "Neuer Text" }, "off", confirm);
-    expect(confirm).toHaveBeenCalledWith("off", expect.stringContaining("old.pdf (3 bytes, already in the draft)"));
+    expect(confirm).toHaveBeenCalledWith("off", expect.stringContaining("old.pdf (3 bytes, already in the draft)"), expect.any(Array));
     expect(fetched).toEqual(["dm1/d-1", "dm1/d-2"]);
     expect(r.attachments.map((a) => [a.filename, a.source])).toEqual([
       ["old.pdf", "kept"],
@@ -476,7 +476,7 @@ describe("reviseDraft with attachments — omitted keeps, a list replaces", () =
       ["old.jpg", "kept"],
       ["scan.pdf", "file"],
     ]);
-    expect(confirm).toHaveBeenCalledWith("require", expect.any(String));
+    expect(confirm).toHaveBeenCalledWith("require", expect.any(String), expect.any(Array));
   });
 
   it("takes an attachment from the draft's own thread for a reply draft", async () => {
@@ -490,7 +490,7 @@ describe("reviseDraft with attachments — omitted keeps, a list replaces", () =
     const { gmail } = fake({ draft: { to: "ann@example.org", cc: "lawyer@example.net" } });
     const confirm = vi.fn(async () => true);
     await reviseDraft(gmail, { draftId: "r1", messageId: "dm1", body: "x", attachments: [{ fromMessage: "m1", filename: "Foto.jpg" }] }, "off", confirm);
-    expect(confirm).toHaveBeenCalledWith("require", expect.stringContaining("never went to lawyer@example.net"));
+    expect(confirm).toHaveBeenCalledWith("require", expect.stringContaining("never went to lawyer@example.net"), expect.any(Array));
   });
 
   it("refuses an unknown `kept` name and lists what the draft has", async () => {

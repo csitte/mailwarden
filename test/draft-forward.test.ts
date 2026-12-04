@@ -150,7 +150,7 @@ describe("saveForwardDraft", () => {
     expect(r.attachments).toEqual([{ filename: "invoice.pdf", mimeType: "application/pdf", bytes: 3, source: "message" }]);
     expect(created[0].threadId).toBe("t1");
     expect(created[0].raw).toContain("In-Reply-To: <m2@partner.example>");
-    expect(confirm).toHaveBeenCalledWith("require", expect.stringContaining("save a draft that forwards a mail"));
+    expect(confirm).toHaveBeenCalledWith("require", expect.stringContaining("save a draft that forwards a mail"), expect.any(Array));
     const dialog = confirm.mock.calls[0][1];
     expect(dialog).toContain("carl@else.example (new");
     expect(dialog).toContain("invoice.pdf (3 bytes, from a mail in the thread that never went to carl@else.example)");

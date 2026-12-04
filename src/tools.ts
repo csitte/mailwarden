@@ -2106,7 +2106,7 @@ function registerDraftTools(
   // `require` here may be forced by a new recipient rather than configured, and the refusal says which.
   // With MAILWARDEN_DRAFT_CONFIRM=off nothing is forced: the mode is the configured one or `off`.
   // One confirmer per call, so the dialog reads that request's protocol envelope and signal.
-  const confirmFor = (ctx: CallContext) => (chosen: ConfirmMode, message: string) => {
+  const confirmFor = (ctx: CallContext) => (chosen: ConfirmMode, message: string, binding?: unknown) => {
     const mode = draftConfirmMode(chosen, confirmMode, dialogOff);
     return confirmWithUser(
       server,
@@ -2118,6 +2118,7 @@ function registerDraftTools(
         : "A draft to an address the thread did not contain, with a file from the disk attached, or from an address other than the main one always needs the user's yes in a confirmation dialog, " +
             "and this client cannot show one (no elicitation support). Nothing was written. " +
             "(A draft addressed only to the mailbox owner's own address can be allowed without a dialog by the operator: MAILWARDEN_DRAFT_SELF_WITHOUT_DIALOG=1.)",
+      binding,
     );
   };
   // What the model is told about the dialog must match what this deployment does.

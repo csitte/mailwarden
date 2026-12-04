@@ -17,6 +17,7 @@ import { ToolError } from "./cli.js";
 import type { ConfirmMode } from "./confirm.js";
 import {
   MAX_ATTACHMENTS,
+  attachmentBinding,
   attachmentBytes,
   buildMime,
   checkAttachments,
@@ -113,9 +114,19 @@ export interface SavedAttachment {
 /**
  * Ask the person, in the given mode. Resolves when the draft may be written — `true` if a dialog
  * was shown and answered yes, `false` if the mode let it pass unasked — and throws
- * `declined_by_user` otherwise. `require` is what an unknown recipient forces.
+ * `declined_by_user` otherwise. `require` is what an unknown recipient forces. `binding` is what the
+ * yes is bound to beyond the message's text: the attachments' bytes (`attachmentBinding`).
  */
-export type Confirm = (mode: ConfirmMode, message: string) => Promise<boolean>;
+export type Confirm = (mode: ConfirmMode, message: string, binding?: unknown) => Promise<boolean>;
+
+/**
+ * `confirm` with the attachments' bytes as the binding, when there are any; a draft without files
+ * asks exactly as it did before bindings existed.
+ */
+function ask(confirm: Confirm, mode: ConfirmMode, message: string, content: DraftContent): Promise<boolean> {
+  const binding = attachmentBinding(content.attachments);
+  return binding === undefined ? confirm(mode, message) : confirm(mode, message, binding);
+}
 
 export interface DraftResult extends Recipients {
   draftId: string;
@@ -503,7 +514,7 @@ export async function saveReplyDraft(
   await markNewReach(attachments, recipients, async () => [emailAddress]);
   const widens = reachesNew(attachments) || from !== undefined;
   const self = await selfOnly(selfWithoutDialog, unknown, async () => [emailAddress], recipients, widens);
-  const confirmedByUser = await confirm(modeFor(configured, unknown, self, widens), draftDialog("reply", content, unknown));
+  const confirmedByUser = await ask(confirm, modeFor(configured, unknown, self, widens), draftDialog("reply", content, unknown), content);
   const ref = await gmail.createDraft(raw, input.threadId);
   // The alias the answered mail went to, offered rather than set: the caller decides, and a sender
   // other than the main address is confirmed in the dialog.
@@ -542,7 +553,7 @@ export async function saveNewDraft(
   // the opt-in is on and every recipient is the owner's own address (see `modeFor`).
   const widens = reachesNew(attachments) || from !== undefined;
   const self = await selfOnly(opts.selfWithoutDialog ?? false, unknown, async () => [main], recipients, widens);
-  const confirmedByUser = await confirm(modeFor(opts.configured ?? "off", unknown, self, widens), draftDialog("new", content, unknown));
+  const confirmedByUser = await ask(confirm, modeFor(opts.configured ?? "off", unknown, self, widens), draftDialog("new", content, unknown), content);
   const ref = await gmail.createDraft(raw);
   return withSignNote(result(ref, "new", content, unknown, confirmedByUser, main), text.signNote);
 }
@@ -632,7 +643,7 @@ export async function reviseDraft(
   // A sender the draft already had was confirmed when it was set; a new alias is asked about.
   const widens = reachesNew(attachments) || (from !== undefined && from !== had);
   const self = await selfOnly(selfWithoutDialog, unknown, async () => [main], recipients, widens);
-  const confirmedByUser = await confirm(modeFor(configured, unknown, self, widens), draftDialog("update", content, unknown));
+  const confirmedByUser = await ask(confirm, modeFor(configured, unknown, self, widens), draftDialog("update", content, unknown), content);
   // Checked again right before the write: the user may have edited the draft in Gmail while the
   // dialog was open, or while attachments and the quote were fetched (Grok review of 0.31.0, L15).
   // What remains is the moment between this read and the write.
@@ -698,7 +709,7 @@ export async function saveForwardDraft(
   await markNewReach(attachments, recipients, async () => [emailAddress]);
   const widens = reachesNew(attachments) || from !== undefined;
   const self = await selfOnly(selfWithoutDialog, unknown, async () => [emailAddress], recipients, widens);
-  const confirmedByUser = await confirm(modeFor(configured, unknown, self, widens), draftDialog("forward", content, unknown));
+  const confirmedByUser = await ask(confirm, modeFor(configured, unknown, self, widens), draftDialog("forward", content, unknown), content);
   const ref = await gmail.createDraft(raw, input.threadId);
   return withSignNote(result(ref, "forward", content, unknown, confirmedByUser, main), text.signNote);
 }

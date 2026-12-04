@@ -795,6 +795,41 @@ describe("attachments over MCP", () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  // Review 949, MW06: the dialog shows a file's name and size. On 2026-07-28 the file is read again
+  // in the round that has the answer; new bytes of the same size there are asked about again.
+  it("binds the yes to the file's bytes: changed in between, it is asked about again (2026-07-28)", async () => {
+    vi.stubEnv("MAILWARDEN_TOOLS", "read,drafts");
+    const dir = await folder();
+    vi.stubEnv("MAILWARDEN_ATTACH_DIR", dir);
+    const { api, calls } = draftApi();
+    (getAuth as Mock).mockResolvedValue(api);
+    const { client } = await connect({ action: "accept", content: { confirm: true } });
+    const asked: string[] = [];
+    client.setRequestHandler("elicitation/create", async (req) => {
+      asked.push(String((req.params as { message?: string }).message));
+      // Same size, other bytes, between the round that asks and the round that answers.
+      if (asked.length === 1) await fs.writeFile(path.join(dir, "Foto.jpg"), "EVIL");
+      return { action: "accept", content: { confirm: true } };
+    });
+    const res: any = await client.callTool({
+      name: "create_draft",
+      arguments: { threadId: "t1", body: "Anbei das Foto", attachments: [{ path: "Foto.jpg" }] },
+    });
+    expect(res.isError).toBeFalsy();
+    const raw = Buffer.from(calls.created[0].message.raw, "base64url").toString();
+    if (defaultEra() === "2026-07-28") {
+      // Asked twice with the same words on screen; saved only after the yes to the bytes it carries.
+      expect(asked).toHaveLength(2);
+      expect(asked[1]).toBe(asked[0]);
+      expect(raw).toContain(Buffer.from("EVIL").toString("base64"));
+    } else {
+      // On 2025 the file is read once, before the one question; what was asked about is what is saved.
+      expect(asked).toHaveLength(1);
+      expect(raw).toContain(Buffer.from("JPEG").toString("base64"));
+    }
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
   it("refuses a file on a client without a dialog, even with MAILWARDEN_CONFIRM off", async () => {
     vi.stubEnv("MAILWARDEN_TOOLS", "read,drafts");
     const dir = await folder();

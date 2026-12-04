@@ -16,7 +16,7 @@
  *      addr-specs rather than copied from the thread.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { domainToASCII } from "node:url";
 import { addressesOf } from "./signals.js";
 import { ToolError } from "./cli.js";
@@ -348,6 +348,17 @@ export const MAX_FILENAME_CHARS = 255;
 
 /** Where an attachment came from: a file in MAILWARDEN_ATTACH_DIR, a message in the thread, or the draft itself. */
 export type AttachmentSource = "file" | "message" | "kept";
+
+/**
+ * What a draft's attachments are, byte for byte, for the 2026-07-28 dialog's binding (src/dialog.ts):
+ * the dialog shows a file's name and size, and a file whose bytes changed between the round that
+ * asked and the round that answered is asked about again (review 949, MW06). `undefined` without
+ * attachments, so a draft without files binds exactly what it bound before.
+ */
+export function attachmentBinding(attachments: readonly DraftAttachment[] | undefined): string[] | undefined {
+  if (!attachments?.length) return undefined;
+  return attachments.map((a) => JSON.stringify([a.filename, a.mimeType, createHash("sha256").update(a.data).digest("hex")]));
+}
 
 export interface DraftAttachment {
   filename: string;
