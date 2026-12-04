@@ -37,7 +37,8 @@ describe("markAsDownloaded", () => {
 describe("Gmail.downloadAttachment marks what it saves", () => {
   let tmp: string;
   afterEach(async () => {
-    if (tmp) await fs.rm(tmp, { recursive: true, force: true });
+    // Windows: a scanner may still hold the freshly marked file open for a moment (ENOTEMPTY).
+    if (tmp) await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   const api = {
     users: { messages: { attachments: { get: async () => ({ data: { data: Buffer.from("MZ").toString("base64url") } }) } } },
