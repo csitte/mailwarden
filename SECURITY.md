@@ -320,6 +320,17 @@ A backup, a synced folder, or another machine exposes `token.json`.
   `MAILWARDEN_KEYSTORE=require` is set: then `--auth` stops and writes nothing where no keystore takes
   the key (checked before the browser opens, where that is already known), and `--check` warns ahead
   of time. On POSIX the file is also `mode 0o600`.
+- **Revocation when a token may have leaked.** `mailwarden --revoke` (since 0.36.0) sends the stored
+  refresh token to Google's revocation endpoint (`oauth2.googleapis.com/revoke`) and deletes the token
+  file and its keystore key only after Google confirmed it, or reported the token as already invalid.
+  Any other answer, or no answer, leaves everything in place and says so: deleting first would leave
+  no token to revoke with, while a grant may still stand. A revoked refresh token is dead everywhere,
+  so this also ends a stolen copy — the one remedy for threat 1's residual risk (a stolen
+  `gmail.modify` token used elsewhere) that needs no browser. Google may treat the revocation as the
+  end of the whole grant of this OAuth client for that account, so other machines or token files for
+  the same account can need `--auth` again. The request is a plain HTTPS POST to Google's OAuth host,
+  outside the Gmail client the egress guard wraps; the guard passes that host for token refresh
+  anyway. No message quotes the token or Google's error description, only Google's error code.
 
 ### 6. Network attacker against the optional HTTP listener
 `--http` is opt-in and hardened:

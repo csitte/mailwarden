@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`mailwarden --revoke`: withdraw the stored authorization at Google.** It sends the refresh token
+  to Google's revocation endpoint and then deletes the token file and its key in the OS keystore
+  (`--revoke --account <name>` for a named account). Google comes first: when Google cannot be
+  reached or does not confirm, nothing is deleted and the command says so, since without the file no
+  token is left to revoke with. Google's "already expired or revoked" counts as done. A revoked token
+  is dead everywhere, so this also ends a copy that leaked. Until now the only way was the Google
+  account page. Refused next to `--auth` and `--demo`. Adopted from `aaronsb/google-workspace-mcp`,
+  which revokes when an account is removed since v4.10.0.
 - **`scripts/probe-scopes.mjs`: what a Gmail scope may call, measured.** Google's MCP tool
   reference names scopes its scope list does not (`gmail.messages.modify`, `gmail.modify.restricted`,
   `gmail.send.self`, among others). The script asks for one scope per browser consent and calls each

@@ -10,6 +10,7 @@ import {
   hasModifyScope,
   readGrantedScopes,
   activeAccount,
+  revokeStoredToken,
   tokenPath,
 } from "./auth.js";
 import { Gmail } from "./gmail.js";
@@ -186,6 +187,30 @@ async function main(): Promise<void> {
       console.error(helpFooter("problem"));
       process.exitCode = 1;
     }
+    return;
+  }
+
+  // Withdraw the stored authorization at Google, then delete the token and its key.
+  if (mode === "revoke") {
+    const stray = findStrayPositional(args);
+    if (stray !== undefined) {
+      throw new CliError(
+        `Unexpected argument '${stray}'. To revoke a named account use: mailwarden --revoke --account <name>.`,
+      );
+    }
+    const r = await revokeStoredToken();
+    const who = r.email ? ` for ${r.email}` : account ? ` (account: ${account})` : "";
+    console.error(
+      r.outcome === "revoked"
+        ? `mailwarden: Google revoked the token${who}.`
+        : `mailwarden: Google reports the token${who} as already expired or revoked.`,
+    );
+    console.error(`  Deleted ${r.file}${r.keyRemoved ? " and its key in the OS keystore" : ""}.`);
+    console.error(
+      "  Google may end every token it issued to this OAuth client for this Google account, not only this one: " +
+        "a second machine or token file for the same account may need `mailwarden --auth` again.",
+    );
+    console.error(`  To use mailwarden with this mailbox again: mailwarden --auth${account ? ` --account ${account}` : ""}`);
     return;
   }
 

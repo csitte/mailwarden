@@ -363,7 +363,32 @@ export function hasModifyScope(): boolean | undefined {
 }
 
 async function loadSavedToken(): Promise<OAuth2Client | null> {
-  const tp = tokenPath();
+  const parsed = await readStoredPayload(tokenPath());
+  if (parsed === null) return null;
+  try {
+    // Guarded here, at the source, rather than by each caller. `getAuth` remembered to wrap
+    // its client; `identifyStoredToken` did not, and so the `--auth` mailbox probe ran outside
+    // the checkpoint the comment on that client claims covers it. The call it made is on the
+    // allowlist, so nothing escaped — but a checkpoint every caller has to remember is one a
+    // future caller will forget. Wrapping the only place a stored token becomes a client means
+    // there is nothing left to remember. `guardEgress` is idempotent, so the caller that does
+    // wrap stays correct.
+    return guardEgress(
+      googleAuth.fromJSON(parsed as Parameters<typeof googleAuth.fromJSON>[0]) as OAuth2Client,
+      { drafts: draftsEnabled(process.env) },
+    );
+  } catch {
+    return null; // valid JSON but not an authorized_user shape → not authorized
+  }
+}
+
+/**
+ * The token file at `tp`, opened: the plaintext `authorized_user` object, whichever way it is
+ * stored. `null` when there is no file or it does not hold JSON (read as "not authorized"). An
+ * encrypted file whose key is missing or wrong throws a CliError naming the cause — a wrong key is
+ * not the same as no authorization, and the user fixes it differently.
+ */
+async function readStoredPayload(tp: string): Promise<unknown> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await fs.readFile(tp, "utf8"));
@@ -414,22 +439,118 @@ async function loadSavedToken(): Promise<OAuth2Client | null> {
         "re-run `mailwarden --auth` to encrypt it at rest.",
     );
   }
+  return parsed;
+}
 
-  try {
-    // Guarded here, at the source, rather than by each caller. `getAuth` remembered to wrap
-    // its client; `identifyStoredToken` did not, and so the `--auth` mailbox probe ran outside
-    // the checkpoint the comment on that client claims covers it. The call it made is on the
-    // allowlist, so nothing escaped — but a checkpoint every caller has to remember is one a
-    // future caller will forget. Wrapping the only place a stored token becomes a client means
-    // there is nothing left to remember. `guardEgress` is idempotent, so the caller that does
-    // wrap stays correct.
-    return guardEgress(
-      googleAuth.fromJSON(parsed as Parameters<typeof googleAuth.fromJSON>[0]) as OAuth2Client,
-      { drafts: draftsEnabled(process.env) },
-    );
-  } catch {
-    return null; // valid JSON but not an authorized_user shape → not authorized
+/** Google's token revocation endpoint (RFC 7009 style; the OAuth host the egress guard lets through). */
+export const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+
+/** What `--revoke` does after Google answered: delete the local token, or keep it and say why. */
+export type RevokeOutcome = "revoked" | "already-invalid" | "failed";
+
+/**
+ * Google's answer to a revocation, reduced to the next step. 200 = revoked. 400 with
+ * `invalid_token` = the token was already expired or revoked, so there is nothing left at Google
+ * and the local copy can go too. Everything else — another 400, a 5xx, a 429 — proves nothing
+ * about the grant, and deleting the file then would leave the user with no token to revoke it
+ * with and a grant that may still stand.
+ */
+export function revokeOutcome(status: number, body: string): RevokeOutcome {
+  if (status === 200) return "revoked";
+  if (status === 400) {
+    try {
+      if ((JSON.parse(body) as { error?: unknown }).error === "invalid_token") return "already-invalid";
+    } catch {
+      // not JSON: not the answer we know
+    }
   }
+  return "failed";
+}
+
+export interface RevokeReport {
+  file: string;
+  /** The address recorded with the token at `--auth`, when there is one. */
+  email: string | null;
+  outcome: "revoked" | "already-invalid";
+  /** Whether the token's key was removed from the OS keystore (false: no key, or it could not be). */
+  keyRemoved: boolean;
+}
+
+/** POST the refresh token to Google's revocation endpoint. Injected in tests. */
+export type RevokePost = (token: string) => Promise<{ status: number; body: string }>;
+
+const postRevoke: RevokePost = async (token) => {
+  const res = await fetch(REVOKE_URL, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token }).toString(),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return { status: res.status, body: await res.text() };
+};
+
+/**
+ * `mailwarden --revoke`: withdraw the stored authorization at Google, then delete the token file
+ * and its keystore key. Google first, the file second: once the file is gone there is no token
+ * left to revoke with, so a revocation that did not happen must leave everything as it was and
+ * say so. The refresh token is sent to Google and nowhere else, and no message quotes it.
+ */
+export async function revokeStoredToken(post: RevokePost = postRevoke): Promise<RevokeReport> {
+  const account = activeAccount();
+  const file = tokenPath(account);
+  const manual = "remove mailwarden's access at https://myaccount.google.com/permissions";
+  try {
+    await fs.access(file);
+  } catch {
+    throw new CliError(
+      `There is no token at ${file}, so there is nothing to revoke here` +
+        `${account ? "" : " (a named account is revoked with `--revoke --account <name>`)"}. ` +
+        `If access was granted on another machine, revoke it there or ${manual}.`,
+    );
+  }
+  const payload = (await readStoredPayload(file)) as { refresh_token?: unknown; email?: unknown } | null;
+  const refresh = typeof payload?.refresh_token === "string" && payload.refresh_token ? payload.refresh_token : null;
+  if (!refresh) {
+    throw new CliError(
+      `${file} holds no refresh token that could be revoked. Nothing was deleted. ${manual[0].toUpperCase()}${manual.slice(1)}, ` +
+        "then delete the file by hand.",
+    );
+  }
+  const email = typeof payload?.email === "string" && payload.email.trim() ? payload.email.trim() : null;
+
+  let answer: { status: number; body: string };
+  try {
+    answer = await post(refresh);
+  } catch (err) {
+    throw new CliError(
+      `Could not reach Google to revoke the token (${err instanceof Error ? err.message : String(err)}). ` +
+        `Nothing was deleted, so the token still works: retry, or ${manual}.`,
+    );
+  }
+  const outcome = revokeOutcome(answer.status, answer.body);
+  if (outcome === "failed") {
+    let detail = "";
+    try {
+      const e = (JSON.parse(answer.body) as { error?: unknown }).error;
+      if (typeof e === "string" && /^[a-z_]{1,40}$/.test(e)) detail = `, ${e}`;
+    } catch {
+      // the status alone, then
+    }
+    throw new CliError(
+      `Google did not revoke the token (HTTP ${answer.status}${detail}). Nothing was deleted, so the token ` +
+        `still works: retry later, or ${manual}.`,
+    );
+  }
+
+  const keyId = await keyIdOf(file);
+  await fs.rm(file, { force: true });
+  cachedClient = null;
+  let keyRemoved = false;
+  if (keyId) {
+    const opened = await openKeyStore();
+    if (opened.ok) keyRemoved = await opened.store.delete(keyId).catch(() => false);
+  }
+  return { file, email, outcome, keyRemoved };
 }
 
 /** Validated OAuth client credentials, or an actionable reason they're unusable. */

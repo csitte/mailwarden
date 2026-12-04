@@ -717,6 +717,14 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
   encrypted at the next `--auth` — never rewritten behind your back. Note the boundary: this defends
   against file theft, **not** against malware running as your user, which can ask the keystore for the
   key, or read the passphrase from the environment, exactly as mailwarden does.
+- **Withdrawing access: `mailwarden --revoke`.** Revokes the stored token at Google, then deletes the
+  token file and its keystore key (`--revoke --account <name>` for a named account). Google first, the
+  file second: if Google cannot be reached or does not confirm, nothing is deleted and the command says
+  so, because without the file there is no token left to revoke with. A revoked token is dead
+  everywhere, including any copy of it, which makes this the command to run when a token may have
+  leaked. Google may end every token it issued to the same OAuth client for that Google account, not
+  only this one, so a second machine for the same account can need `--auth` again. The refresh token
+  goes to Google's revocation endpoint and nowhere else.
 
 ## Quick start
 
@@ -915,6 +923,9 @@ are not interchangeable: `MAILWARDEN_ACCOUNT` is the one for several mailboxes o
 directory (it picks `token.<name>.json`), while `MAILWARDEN_DIR` moves the *whole* directory —
 useful to keep setups apart entirely, but it does not give you a second account inside one.
 `npm run auth` from a repo clone passes neither, i.e. it always serves the default account.
+
+`mailwarden --revoke --account work` withdraws one account's access at Google and deletes its token
+file; the others are not touched.
 
 `mailwarden --check` shows the active account and lists the others it finds. With no
 `MAILWARDEN_ACCOUNT` set, everything uses the default `token.json` exactly as before — this is fully

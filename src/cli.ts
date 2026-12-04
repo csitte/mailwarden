@@ -73,11 +73,18 @@ export function debugEnabled(env: NodeJS.ProcessEnv): boolean {
 }
 
 /** Which run mode the argv selects. Order matters: the doctor is checked before everything else. */
-export type CliMode = "check" | "auth" | "sweep" | "http" | "serve";
+export type CliMode = "check" | "auth" | "revoke" | "sweep" | "http" | "serve";
 
 /** The run mode for these args, mirroring index.ts's dispatch order. */
 export function resolveMode(args: string[]): CliMode {
   if (args.includes("--check") || args.includes("--doctor")) return "check";
+  if (args.includes("--revoke")) {
+    // Granting and withdrawing in one run is a contradiction; either half alone would surprise.
+    if (args.includes("--auth")) {
+      throw new CliError("`--revoke` withdraws an authorization and `--auth` grants one; run them separately.");
+    }
+    return "revoke";
+  }
   if (args.includes("--auth")) return "auth";
   if (args.includes("--sweep")) return "sweep";
   if (args.includes("--http")) return "http";
@@ -170,7 +177,7 @@ export function findStrayPositional(args: string[]): string | undefined {
 
 /**
  * Whether `--demo` asks for the invented mailbox, and refuses the combinations that would mean
- * something else. `--auth`, `--sweep` and `--check` act on a real authorization, and `--account`
+ * something else. `--auth`, `--revoke`, `--sweep` and `--check` act on a real authorization, and `--account`
  * names one: next to `--demo` each is a contradiction, and quietly honouring either half would
  * either touch a real mailbox in a run meant to touch none, or show a demo where a real check was
  * asked for. `--http` is fine: the demo then answers over HTTP.
@@ -187,7 +194,7 @@ export function demoRequested(args: string[]): boolean {
   if (!args.includes("--demo")) return false;
   const stray = findStrayPositional(args);
   if (stray !== undefined) throw new CliError(`Unexpected argument '${stray}' next to \`--demo\`.`);
-  const clash = ["--auth", "--sweep", "--check", "--doctor"].find((f) => args.includes(f));
+  const clash = ["--auth", "--revoke", "--sweep", "--check", "--doctor"].find((f) => args.includes(f));
   if (clash) {
     throw new CliError(`\`--demo\` serves an invented mailbox and cannot be combined with \`${clash}\`, which acts on a real one.`);
   }

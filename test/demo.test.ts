@@ -331,7 +331,7 @@ describe("demoRequested", () => {
     expect(demoRequested(["--demo", "--http"])).toBe(true);
   });
 
-  it.each([["--auth"], ["--sweep"], ["--check"], ["--doctor"], ["--account", "work"], ["--account=work"]])(
+  it.each([["--auth"], ["--revoke"], ["--sweep"], ["--check"], ["--doctor"], ["--account", "work"], ["--account=work"]])(
     "refuses --demo with %s, which acts on a real mailbox",
     (...flag) => {
       expect(() => demoRequested(["--demo", ...flag])).toThrow(CliError);

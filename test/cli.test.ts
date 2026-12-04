@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createRequire } from "node:module";
 import {
+  CliError,
   debugEnabled,
   findStrayPositional,
   helpFooter,
@@ -82,6 +83,19 @@ describe("resolveMode", () => {
 
   it("ignores an --account value that happens to look like a flag name", () => {
     expect(resolveMode(["--account", "http"])).toBe("serve");
+  });
+
+  it("maps --revoke to its mode, after the doctor and before everything else", () => {
+    expect(resolveMode(["--revoke"])).toBe("revoke");
+    expect(resolveMode(["--revoke", "--account", "work"])).toBe("revoke");
+    expect(resolveMode(["--revoke", "--sweep"])).toBe("revoke");
+    expect(resolveMode(["--revoke", "--check"])).toBe("check");
+  });
+
+  // Granting and withdrawing in one run: either half alone would surprise whoever typed both.
+  it("refuses --revoke together with --auth", () => {
+    expect(() => resolveMode(["--revoke", "--auth"])).toThrow(/run them separately/);
+    expect(() => resolveMode(["--auth", "--revoke"])).toThrow(CliError);
   });
 });
 

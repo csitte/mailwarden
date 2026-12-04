@@ -425,6 +425,16 @@ A deviation means stop, not think.
 ### Where's my data? How do I uninstall?
 
 Local state is one directory: `~/.mailwarden/` — `credentials.json`, `token.json`, and one
-`token.<account>.json` per named account. Delete the directory and revoke access at
-<https://myaccount.google.com/permissions> — that's a complete uninstall (revoke **each** account
-you authorized). mailwarden keeps no mailbox copy, index, or cache anywhere.
+`token.<account>.json` per named account. A complete uninstall is: revoke each account, then delete
+the directory.
+
+```bash
+npx -y mailwarden --revoke                    # the default token.json
+npx -y mailwarden --revoke --account work     # each named account
+```
+
+`--revoke` asks Google to revoke the token and only then deletes the file and its key in the OS
+keystore. If Google cannot be reached or does not confirm, it deletes nothing and says so: retry,
+or revoke access at <https://myaccount.google.com/permissions> instead (that page is also the way
+for an account whose token file is already gone). mailwarden keeps no mailbox copy, index, or cache
+anywhere.
