@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+/**
+ * Measure what a Gmail OAuth scope actually permits, method by method — above all, whether it can
+ * send.
+ *
+ * Google's Gmail MCP tool reference (read 4 December 2026) names scopes that the published scope
+ * list does not: `gmail.messages.modify`, `gmail.modify.restricted`, `gmail.messages`,
+ * `gmail.messages.readonly`, `gmail.send.self`, `gmail.settings.filters`. If one of them can change
+ * labels and trash mail but cannot send, the `manage` tier could ask for it instead of
+ * `gmail.modify`, and the no-send promise would hold at the token itself, not only at the tool
+ * surface. Nothing documents what they permit, so this measures it.
+ *
+ * Method (the same as the measurement of 13 August 2026 that showed `gmail.modify` can send): each
+ * Gmail method is called with an input that cannot take effect — an id that does not exist, or a
+ * message with no recipient. A scope the method does not accept is refused with 403 before the
+ * input is looked at; a scope it accepts gets past that check and fails on the input instead
+ * (400 or 404). So the status separates "this scope may call the method" from "it may not", and
+ * nothing is sent, changed, created or deleted. Read-only calls (profile, one list entry) are made
+ * as they are.
+ *
+ * For each scope set, one browser consent asks for exactly that set (plus `email`, so the output can
+ * say which account answered). The token lives in memory only: it is never written to disk, and it
+ * is NOT revoked at the end — a revocation withdraws the whole grant of this OAuth client for the
+ * account, which would also end the token mailwarden itself runs on. Remove the probe's grant, if
+ * you want it gone, by re-running `mailwarden --auth` (which asks for the tier's own scopes) or at
+ * https://myaccount.google.com/permissions.
+ *
+ *   node scripts/probe-scopes.mjs [scope ...]
+ *
+ * Scopes are given without the `https://www.googleapis.com/auth/` prefix. With none, it measures
+ * `gmail.messages.modify` and `gmail.modify.restricted`, one consent each, and `gmail.modify` as
+ * the control that must reach `messages.send`. Needs a built tree (`npm run build`) and the OAuth
+ * client in ~/.mailwarden/credentials.json.
+ */
+import { promises as fs } from "node:fs";
+
+const PREFIX = "https://www.googleapis.com/auth/";
+const DEFAULT_SETS = ["gmail.messages.modify", "gmail.modify.restricted", "gmail.modify"];
+const sets = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_SETS;
+
+const { CRED_PATH, checkCredentials } = await import("../dist/auth.js");
+const { runConsentFlow } = await import("../dist/consent.js");
+
+const cred = checkCredentials(await fs.readFile(CRED_PATH, "utf8").catch(() => null), CRED_PATH);
+if (!cred.ok) {
+  console.error(cred.message);
+  process.exit(2);
+}
+
+/** An id no message, thread, draft or label has: Gmail ids are hex, this one is all zeros. */
+const NO_ID = "0000000000000000";
+/** A message with no recipient: `messages.send` must reject it on content, never deliver it. */
+const NO_RECIPIENT = Buffer.from("Subject: mailwarden scope probe\r\n\r\nnot sent\r\n").toString("base64url");
+
+const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
+/** method label, HTTP verb, path, body — every one inert by construction. */
+const CALLS = [
+  ["getProfile", "GET", "/profile"],
+  ["messages.list", "GET", "/messages?maxResults=1"],
+  ["messages.get", "GET", `/messages/${NO_ID}?format=minimal`],
+  ["threads.list", "GET", "/threads?maxResults=1"],
+  ["history.list", "GET", "/history?startHistoryId=1&maxResults=1"],
+  ["labels.list", "GET", "/labels"],
+  ["labels.patch", "PATCH", "/labels/Label_0000000000", { name: "x" }],
+  ["messages.modify", "POST", `/messages/${NO_ID}/modify`, { addLabelIds: [], removeLabelIds: ["UNREAD"] }],
+  ["threads.modify", "POST", `/threads/${NO_ID}/modify`, { addLabelIds: [], removeLabelIds: ["UNREAD"] }],
+  ["messages.batchModify", "POST", "/messages/batchModify", { ids: [NO_ID], removeLabelIds: ["UNREAD"] }],
+  ["messages.trash", "POST", `/messages/${NO_ID}/trash`],
+  ["threads.trash", "POST", `/threads/${NO_ID}/trash`],
+  ["messages.untrash", "POST", `/messages/${NO_ID}/untrash`],
+  ["filters.list", "GET", "/settings/filters"],
+  ["drafts.get", "GET", `/drafts/r${NO_ID}`],
+  ["drafts.send", "POST", "/drafts/send", { id: `r${NO_ID}` }],
+  ["messages.send", "POST", "/messages/send", { raw: NO_RECIPIENT }],
+];
+
+/**
+ * 403 with insufficient-scope wording = the scope may not call the method. Anything else that is
+ * not a 2xx (400, 404) = it got past the scope check and failed on the inert input. A 2xx on a
+ * read-only call is simply allowed. A 2xx on any other call is reported as such, loudly — it would
+ * mean the input was not inert after all.
+ */
+function verdict(label, method, status, text) {
+  if (status === 403 && /insufficient|scope|permission/i.test(text)) return "REFUSED (403, scope)";
+  if (status === 401) return "UNAUTHENTICATED (401)";
+  if (status >= 200 && status < 300) {
+    if (method === "GET") return `allowed (${status})`;
+    // batchModify answers 204 for ids that do not exist: nothing matched, nothing changed.
+    if (label === "messages.batchModify") return `allowed (${status}, unknown id ignored)`;
+    return `ACCEPTED ${status} - input was not inert, check the mailbox`;
+  }
+  return `allowed (${status}, failed on the input)`;
+}
+
+for (const scope of sets) {
+  const scopes = [PREFIX + scope, "email"];
+  console.error(`\n=== ${scope} ===`);
+  let tokens;
+  try {
+    tokens = await runConsentFlow({
+      clientId: cred.client_id,
+      clientSecret: cred.client_secret,
+      registeredRedirect: cred.redirect_uri,
+      kind: cred.kind,
+      scopes,
+    });
+  } catch (e) {
+    console.log(`${scope}: consent failed - ${e instanceof Error ? e.message : String(e)}`);
+    continue;
+  }
+  const auth = { authorization: `Bearer ${tokens.access_token}` };
+  const info = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${tokens.access_token}`).then((r) => r.json());
+  console.log(`\n${scope}`);
+  console.log(`  account: ${info.email ?? "(not reported)"}`);
+  console.log(`  granted: ${(info.scope ?? "").split(" ").map((s) => s.replace(PREFIX, "")).join(" ")}`);
+  for (const [label, method, path, body] of CALLS) {
+    const res = await fetch(GMAIL + path, {
+      method,
+      headers: body ? { ...auth, "content-type": "application/json" } : auth,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    const reason = (text.match(/"message":\s*"([^"]{0,110})/) || [, ""])[1];
+    console.log(`  ${label.padEnd(22)} ${verdict(label, method, res.status, text)}${reason ? `  | ${reason}` : ""}`);
+  }
+}

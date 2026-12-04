@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`scripts/probe-scopes.mjs`: what a Gmail scope may call, measured.** Google's MCP tool
+  reference names scopes its scope list does not (`gmail.messages.modify`, `gmail.modify.restricted`,
+  `gmail.send.self`, among others). The script asks for one scope per browser consent and calls each
+  Gmail method with an input that cannot take effect (an id that does not exist, a message without a
+  recipient), so a 403 means "not allowed" and a 400 or 404 means "allowed"; nothing is sent or
+  changed. The token stays in memory and is not revoked, since a revocation could end mailwarden's
+  own grant.
+
 ### Documentation
 - **README comparison: Google's server now sends.** Its column was last read on 13 October 2026,
   in Developer Preview. Read again on 4 December 2026: generally available since 24 November 2026,
