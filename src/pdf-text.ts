@@ -45,7 +45,19 @@ export const PDF_LIMITS: PdfLimits = {
 
 export type PdfText =
   | { ok: true; pages: number; pagesRead: number; text: string }
-  | { ok: false; reason: "encrypted" | "corrupt" | "timeout" | "too large" | "unavailable" };
+  | { ok: false; reason: "encrypted" | "corrupt" | "timeout" | "too large" | "unavailable" | "node too old" };
+
+/**
+ * The oldest Node that reads PDFs. pdf.js as bundled in unpdf 2.2.3 uses ES2025 globals that Node 20
+ * lacks — `Promise.withResolvers` and `Iterator` (found by CI on 20.19, 4 Dec 2026: every PDF
+ * failed). Supplying them piecemeal would trade one missing global for the next, so on an older Node
+ * PDFs are refused with that reason and everything else works as before.
+ */
+export const PDF_MIN_NODE = 22;
+
+export function pdfSupported(nodeVersion: string = process.versions.node): boolean {
+  return Number(nodeVersion.split(".")[0]) >= PDF_MIN_NODE;
+}
 
 /** A PDF starts with `%PDF-`; the format allows junk before it, within the first kilobyte. */
 export function isPdf(b: Buffer): boolean {
@@ -64,6 +76,7 @@ export function pdfWorkerUrl(): URL {
 }
 
 export function pdfText(bytes: Buffer, limits: PdfLimits = PDF_LIMITS): Promise<PdfText> {
+  if (!pdfSupported()) return Promise.resolve({ ok: false, reason: "node too old" });
   return new Promise((resolve) => {
     let settled = false;
     const input: PdfWorkerInput = { bytes: new Uint8Array(bytes), maxPages: limits.maxPages, maxChars: limits.maxChars };

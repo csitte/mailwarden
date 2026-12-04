@@ -31,7 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deflate bomb in a 1 MB file stops at about 270 MB; four real PDFs of 0.6 to 19 MB took 86 to 391 ms
   and at most 62 MB. PDFs inside a ZIP are still listed as `binary`. The text layer can hold what a
   viewer does not show, so it is fenced like a mail body. Wanted since the comparison of 24
-  November 2026.
+  November 2026. Needs Node 22 or newer; on Node 20 PDFs are refused with that reason and the rest
+  of mailwarden is unchanged (the bundled pdf.js uses `Promise.withResolvers` and `Iterator`, which
+  Node 20 lacks — found by CI on Node 20).
 - **`mailwarden --revoke`: withdraw the stored authorization at Google.** It sends the refresh token
   to Google's revocation endpoint and then deletes the token file and its key in the OS keystore
   (`--revoke --account <name>` for a named account). Google comes first: when Google cannot be

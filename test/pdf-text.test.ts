@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isPdf, PDF_LIMITS, pdfText, pdfWorkerUrl } from "../src/pdf-text.js";
+import { isPdf, PDF_LIMITS, pdfSupported, pdfText, pdfWorkerUrl } from "../src/pdf-text.js";
 import { AttachmentTextError, pdfAttachmentText } from "../src/attachment-text.js";
 import { makePdf } from "./make-pdf.js";
 
@@ -32,7 +32,21 @@ describe("isPdf", () => {
   });
 });
 
-describe("pdfText (worker)", () => {
+describe("pdfSupported", () => {
+  it("needs Node 22: the bundled pdf.js uses globals Node 20 lacks", () => {
+    expect(pdfSupported("20.19.0")).toBe(false);
+    expect(pdfSupported("21.7.3")).toBe(false);
+    expect(pdfSupported("22.0.0")).toBe(true);
+    expect(pdfSupported("26.14.0")).toBe(true);
+  });
+
+  it.runIf(!pdfSupported())("refuses on this older Node without starting a worker", async () => {
+    expect(await pdfText(makePdf([["x"]]))).toEqual({ ok: false, reason: "node too old" });
+  });
+});
+
+// CI runs Node 20 too; there the worker tests have nothing to run on (see pdfSupported).
+describe.skipIf(!pdfSupported())("pdfText (worker)", () => {
   it("reads the text layer of every page, pages separated by a blank line", async () => {
     const r = await pdfText(makePdf([["Invoice 2026-117", "Total EUR 49.90"], ["Page two (terms)"]]));
     expect(r.ok).toBe(true);

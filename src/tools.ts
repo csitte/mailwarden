@@ -45,13 +45,14 @@ import {
   MAX_PATTERN_CHARS,
   pdfAttachmentText,
 } from "./attachment-text.js";
-import { isPdf, PDF_LIMITS, pdfText, type PdfText } from "./pdf-text.js";
+import { isPdf, PDF_LIMITS, PDF_MIN_NODE, pdfText, type PdfText } from "./pdf-text.js";
 
 /** What `read_attachment` says when a PDF's text could not be read, by the worker's reason. */
 const PDF_REFUSALS: Record<Extract<PdfText, { ok: false }>["reason"], string> = {
   encrypted: "This PDF is encrypted (it needs a password to open); save it with download_attachment instead.",
   corrupt: "This attachment starts like a PDF but could not be read as one; save it with download_attachment instead.",
   timeout: `Reading this PDF took longer than ${PDF_LIMITS.timeoutMs / 1000} s and was stopped; save it with download_attachment instead.`,
+  "node too old": `Reading PDFs needs Node ${PDF_MIN_NODE} or newer, and this server runs on Node ${process.versions.node}; save it with download_attachment instead, or run mailwarden on a newer Node.`,
   unavailable: "The PDF reader could not start here, which is a fault of this installation, not of the file; save it with download_attachment instead.",
   "too large": "Reading this PDF needed more memory than read_attachment allows (a crafted file can unpack to gigabytes) and was stopped; save it with download_attachment instead.",
 };
@@ -674,7 +675,7 @@ function registerReadTools(server: McpServer): void {
       description:
         "Read the TEXT inside an attachment without saving it: a text file (txt, csv, xml, json, ics, log, …), a PDF, a gzip file, or the text entries of a ZIP archive — DMARC aggregate reports, invoices, exported CSVs, logs. " +
         "What it reads is decided by the bytes, not by the filename or MIME type the sender declared; text that is not UTF-8 is read as windows-1252 and marked `guessedCharset`. Other binary formats (images, Office files) are refused — use download_attachment for those. " +
-        `A PDF answers with \`format: "pdf"\`, its \`pages\` and one entry holding the text layer, pages separated by a blank line; \`pagesRead\` appears when not every page was read (at most ${PDF_LIMITS.maxPages} pages, ${PDF_LIMITS.timeoutMs / 1000} s). The text layer is what the file draws, not what a viewer shows: it can hold text a viewer hides (white on white, off the page, under an image), and a scan has none — that is reported as no text layer, and an encrypted PDF is refused. The PDF is parsed in a separate thread with its own memory and time limit, so a crafted file fails alone. A PDF inside a ZIP is listed as \`binary\`, not opened. ` +
+        `A PDF answers with \`format: "pdf"\`, its \`pages\` and one entry holding the text layer, pages separated by a blank line; \`pagesRead\` appears when not every page was read (at most ${PDF_LIMITS.maxPages} pages, ${PDF_LIMITS.timeoutMs / 1000} s). The text layer is what the file draws, not what a viewer shows: it can hold text a viewer hides (white on white, off the page, under an image), and a scan has none — that is reported as no text layer, and an encrypted PDF is refused. The PDF is parsed in a separate thread with its own memory and time limit, so a crafted file fails alone; it needs Node ${PDF_MIN_NODE} or newer. A PDF inside a ZIP is listed as \`binary\`, not opened. ` +
         `Limits, checked before they are spent: ${DEFAULT_LIMITS.maxEntryBytes / 1048576} MiB unpacked per entry, ${DEFAULT_LIMITS.maxTotalBytes / 1048576} MiB per archive, ${DEFAULT_LIMITS.maxEntries} entries. Entries that are binary, encrypted, too large or archives themselves are listed with \`skipped\` and not opened. ` +
         `ONE ANSWER CARRIES AT MOST \`maxChars\` CHARACTERS OF TEXT across all entries (default ${DEFAULT_LIMITS.maxChars}, at most ${MAX_CHARS_CEILING}); an entry cut by it has \`truncated: true\` and \`nextOffset\`, and \`chars\` always gives an entry's full text length. ` +
         "FOR AN ARCHIVE, LOOK BEFORE YOU READ: `list: true` returns every entry's name, size and text length without any text. Then `entry` reads only the entries you need — an exact name or a pattern with `*` and `?` (`*.csv`), matched case-insensitively against the path and the bare file name; the others are counted in `notSelected`, named in `notSelectedNames`, and never unpacked. " +
