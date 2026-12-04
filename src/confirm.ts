@@ -166,6 +166,11 @@ export interface DialogState {
   nonce: string;
   approved: string[];
   pending: string;
+  /**
+   * When it was minted, in the minting process's monotonic milliseconds (src/dialog.ts). The key is
+   * per process too, so no other clock could ever read it.
+   */
+  at: number;
 }
 
 /** Shape check for a decoded state; the signature proves who wrote it, this proves what it is. */
@@ -177,6 +182,8 @@ export function isDialogState(x: unknown): x is DialogState {
     typeof s.tool === "string" &&
     typeof s.nonce === "string" &&
     typeof s.pending === "string" &&
+    typeof s.at === "number" &&
+    Number.isFinite(s.at) &&
     Array.isArray(s.approved) &&
     s.approved.every((d) => typeof d === "string")
   );

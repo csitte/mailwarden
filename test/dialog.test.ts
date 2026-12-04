@@ -9,7 +9,7 @@ import {
   type AnswerView,
   type DialogState,
 } from "../src/confirm.js";
-import { DialogRound, NeedsConfirmation, resetSpentDialogStates } from "../src/dialog.js";
+import { DialogRound, NeedsConfirmation, resetSpentDialogStates, setMonotonicClockForTests } from "../src/dialog.js";
 import { registerTools } from "../src/tools.js";
 import { getAuth } from "../src/auth.js";
 import { resetContactedSenders } from "../src/unsubscribe.js";
@@ -39,6 +39,7 @@ afterEach(() => {
   resolved.length = 0;
   resetContactedSenders();
   resetSpentDialogStates();
+  setMonotonicClockForTests();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.clearAllMocks();
@@ -46,7 +47,7 @@ afterEach(() => {
 
 // ---- The pure decision ----
 
-const STATE: DialogState = { v: 1, tool: "create_filter", nonce: "n1", approved: ["d-old"], pending: "d1" };
+const STATE: DialogState = { v: 1, tool: "create_filter", nonce: "n1", approved: ["d-old"], pending: "d1", at: 0 };
 const YES: AnswerView = { kind: "elicit", action: "accept", content: { confirm: true } };
 
 describe("roundVerdict", () => {
@@ -101,6 +102,9 @@ describe("isDialogState", () => {
     [{ ...STATE, approved: "d-old" }, false],
     [{ ...STATE, approved: [1] }, false],
     [{ ...STATE, pending: undefined }, false],
+    [{ ...STATE, at: undefined }, false],
+    [{ ...STATE, at: "0" }, false],
+    [{ ...STATE, at: Number.NaN }, false],
     ["v1.abc.def", false],
     [null, false],
   ])("%j → %s", (x, ok) => expect(isDialogState(x)).toBe(ok));
@@ -181,6 +185,32 @@ describe("DialogRound", () => {
     const r1: any = await round(["one"], fakeCtx());
     vi.setSystemTime(new Date("2026-12-01T10:09:00Z"));
     expect(await round(["one"], fakeCtx({ state: r1.state, answer: { action: "accept", content: { confirm: true } } }))).toBe("done");
+  });
+
+  // Review 949, MW05: the wall clock set forward (so the spent nonce was forgotten) and then back
+  // (so the codec took the state again) let a spent state count a second time.
+  it("a spent state stays spent when the wall clock jumps forward and back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const yes = { action: "accept", content: { confirm: true } };
+    vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+    const r1: any = await round(["one"], fakeCtx());
+    vi.setSystemTime(new Date("2026-12-01T10:01:00Z"));
+    expect(await round(["one"], fakeCtx({ state: r1.state, answer: yes }))).toBe("done");
+    // Forward past ten minutes: another state is minted and spent, which is when old nonces are swept.
+    vi.setSystemTime(new Date("2026-12-01T10:30:00Z"));
+    const other: any = await round(["two"], fakeCtx());
+    expect(await round(["two"], fakeCtx({ state: other.state, answer: yes }))).toBe("done");
+    vi.setSystemTime(new Date("2026-12-01T10:02:00Z"));
+    expect(await round(["one"], fakeCtx({ state: r1.state, answer: yes }))).toMatchObject({ question: "one" });
+  });
+
+  it("a state older than ten minutes on the monotonic clock is expired, whatever the wall clock says", async () => {
+    let now = 1_000;
+    setMonotonicClockForTests(() => now);
+    const r1: any = await round(["one"], fakeCtx());
+    now += 10 * 60 * 1000 + 1;
+    const err = await round(["one"], fakeCtx({ state: r1.state, answer: { action: "accept", content: { confirm: true } } })).catch((e) => e);
+    expect(err).toMatchObject({ code: "declined_by_user", retryable: true });
   });
 
   it("the state carries digests, never the dialog's text", async () => {
@@ -303,6 +333,19 @@ describe("create_filter over 2026-07-28, re-entry", () => {
     const r1 = await call("create_filter", args);
     await call("create_filter", args, { answer: YES_WIRE, state: r1.result.requestState });
     asksAgain(await call("create_filter", args, { answer: YES_WIRE, state: r1.result.requestState }));
+    expect(created).toHaveLength(1);
+  });
+
+  // Review 949, MW02: check and set of the nonce are one synchronous step. With an await between
+  // them, 25 retries racing with one state created 25 filters.
+  it("retries racing with one state create one filter", async () => {
+    vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
+    const created = filterApi();
+    const call = await wire();
+    const r1 = await call("create_filter", args);
+    await Promise.all(
+      Array.from({ length: 25 }, () => call("create_filter", args, { answer: YES_WIRE, state: r1.result.requestState })),
+    );
     expect(created).toHaveLength(1);
   });
 

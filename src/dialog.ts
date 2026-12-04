@@ -48,14 +48,40 @@ const codec = createRequestStateCodec<DialogState>({
   bind: (ctx) => ctx.mcpReq.method,
 });
 
-/** Nonces of states a round has read, until their expiry: each state is good for one round. */
+/**
+ * The process's monotonic clock, in milliseconds. A state's age and the memory of spent nonces both
+ * run on it, not on the wall clock: the codec's own expiry reads `Date`, and a wall clock set back
+ * after a nonce was forgotten would let a spent state count again (review 949, MW05).
+ */
+let monotonic = (): number => performance.now();
+
+/** Test seam: replace the monotonic clock; no argument restores it. */
+export function setMonotonicClockForTests(clock?: () => number): void {
+  monotonic = clock ?? (() => performance.now());
+}
+
+const TTL_MS = DIALOG_TTL_SECONDS * 1000;
+
+/** Whether a state minted at `at` (monotonic) is past its ten minutes, or from a clock ahead of ours. */
+function tooOld(at: number): boolean {
+  const age = monotonic() - at;
+  return age < 0 || age > TTL_MS;
+}
+
+/**
+ * Nonces of states a round has read, kept until the state could no longer pass `tooOld`: each state
+ * is good for one round.
+ *
+ * Check and set are one synchronous step with no `await` between them, which is what makes two
+ * retries racing with one state settle on a single action (test/dialog.test.ts, review 949, MW02).
+ */
 const spent = new Map<string, number>();
 
-function spend(nonce: string): boolean {
-  const now = Date.now();
-  for (const [n, until] of spent) if (until <= now) spent.delete(n);
+function spend(nonce: string, at: number): boolean {
+  const now = monotonic();
+  for (const [n, mintedAt] of spent) if (now - mintedAt > TTL_MS) spent.delete(n);
   if (spent.has(nonce)) return false;
-  spent.set(nonce, now + DIALOG_TTL_SECONDS * 1000);
+  spent.set(nonce, at);
   return true;
 }
 
@@ -130,7 +156,9 @@ export class DialogRound {
       }
       // The tool check is a second line: every digest already names its tool (dialogMaterial), so a
       // state from another tool's dialog could not match one of these anyway.
-      if (!isDialogState(state) || state.tool !== this.tool || !spend(state.nonce)) return { expired: false };
+      if (!isDialogState(state) || state.tool !== this.tool) return { expired: false };
+      if (tooOld(state.at)) return { expired: true };
+      if (!spend(state.nonce, state.at)) return { expired: false };
       return { state, expired: false };
     })());
   }
@@ -167,7 +195,7 @@ export class DialogRound {
     const { state } = await this.load();
     const approved = [...new Set([...(state?.approved ?? []), ...this.approvedNow])];
     const requestState = await codec.mint(
-      { v: 1, tool: this.tool, nonce: randomUUID(), approved, pending: need.digest },
+      { v: 1, tool: this.tool, nonce: randomUUID(), approved, pending: need.digest, at: monotonic() },
       this.ctx,
     );
     return inputRequired({
