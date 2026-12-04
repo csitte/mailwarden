@@ -102,8 +102,12 @@ export interface TextEntry {
 }
 
 export interface AttachmentText {
-  format: "text" | "gzip" | "zip";
+  format: "text" | "gzip" | "zip" | "pdf";
   entries: TextEntry[];
+  /** A PDF's page count. */
+  pages?: number;
+  /** Pages whose text was read, when not all of them were (see PDF_LIMITS). */
+  pagesRead?: number;
   /** Entries in the archive that were not looked at because of `maxEntries`. */
   notListed: number;
   /** Entries that did not match `entry`; present only when `entry` was given. */
@@ -420,6 +424,38 @@ export function attachmentText(
   };
 }
 
+/**
+ * The answer for a PDF, from the text the worker extracted (pdf-text.ts): one entry, cut to the
+ * same budget as any other text and continued the same way with `offset`. A PDF with no text at
+ * all is a scan or a set of images, which is said rather than answered with an empty string.
+ */
+export function pdfAttachmentText(
+  extracted: { text: string; pages: number; pagesRead: number },
+  bytes: number,
+  name: string,
+  limits: AttachmentTextLimits = DEFAULT_LIMITS,
+  opts: ReadOptions = {},
+): AttachmentText {
+  if (opts.entry !== undefined) {
+    throw new AttachmentTextError("entry selects inside a ZIP archive, and this attachment is a PDF. Call again without entry.");
+  }
+  if (!extracted.text.trim()) {
+    throw new AttachmentTextError(
+      `This PDF (${extracted.pages} page${extracted.pages === 1 ? "" : "s"}) has no text layer: it is a scan or images only. ` +
+        "Save it with download_attachment; reading it needs OCR.",
+    );
+  }
+  const budget = Math.min(opts.maxChars ?? limits.maxChars, MAX_CHARS_CEILING);
+  return {
+    format: "pdf",
+    entries: shape([{ name, bytes, text: extracted.text }], opts, budget),
+    notListed: 0,
+    pages: extracted.pages,
+    ...(extracted.pagesRead < extracted.pages ? { pagesRead: extracted.pagesRead } : {}),
+    ...(opts.list ? { list: true as const } : {}),
+  };
+}
+
 function readRaw(
   bytes: Buffer,
   name: string,
@@ -455,7 +491,7 @@ function readRaw(
   const entry = textEntry(name, bytes);
   if (entry.skipped) {
     throw new AttachmentTextError(
-      "This attachment is not text (a PDF, image, Office file or other binary format); save it with download_attachment instead.",
+      "This attachment is not text (an image, Office file or other binary format); save it with download_attachment instead.",
     );
   }
   return { format: "text", entries: [entry], notListed: 0, notSelected: 0, notSelectedNames: [] };

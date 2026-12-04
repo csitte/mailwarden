@@ -72,7 +72,8 @@ From the comparison of 4 December 2026:
    relabels and trashes but cannot call `messages.send`, the `manage` tier asks for it instead of
    `gmail.modify`, and the no-send promise holds at the token as well as at the tool surface.
    `scripts/probe-scopes.mjs` measures it; the measurement needs one browser consent per scope.
-2. **Text from PDF attachments** in `read_attachment`, which refuses PDFs today.
+2. ~~**Text from PDF attachments** in `read_attachment`.~~ Built 4 December 2026, unreleased: the
+   text layer, parsed in a worker thread with memory, growth and time limits (`unpdf`, exact pin).
 3. **An undo that outlives the conversation** — a local record of the label changes mailwarden
    made, so that "undo what you did this morning" works after the session that did it ended
    (`TrainedLoop/mailhub-mcp` and `obeddiaz/safe-mail-mcp` keep one). Today `undo: true` returns

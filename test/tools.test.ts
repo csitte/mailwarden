@@ -1502,8 +1502,40 @@ describe("tool results — structured content + fenced text", () => {
       expect(res.structuredContent.entries[0].text).toBe("paypaltxt.exe");
     });
 
-    it("refuses a binary attachment with a pointer to download_attachment", async () => {
+    it("reads the text layer of a PDF, fenced, with its page count", async () => {
+      const { makePdf } = await import("./make-pdf.js");
+      attachment(makePdf([["Invoice 2026-117", "Total EUR 49.90"], ["Terms"]]));
+      const client = await connect();
+      const res: any = await client.callTool({
+        name: "read_attachment",
+        arguments: { messageId: "m1", attachmentId: "a1", filename: "invoice.pdf" },
+      });
+      expect(res.isError).toBeFalsy();
+      expect(res.structuredContent).toMatchObject({ format: "pdf", pages: 2, entries: [{ name: "invoice.pdf" }] });
+      expect(res.structuredContent.pagesRead).toBeUndefined();
+      expect(res.structuredContent.entries[0].text).toContain("Total EUR 49.90");
+      expect(res.content[0].text).toMatch(/untrusted-tool-output/);
+    });
+
+    it("says a PDF without text is a scan, with a pointer to download_attachment", async () => {
+      const { makePdf } = await import("./make-pdf.js");
+      attachment(makePdf([[]]));
+      const client = await connect();
+      const res: any = await client.callTool({ name: "read_attachment", arguments: { messageId: "m1", attachmentId: "a1" } });
+      expect(res.isError).toBe(true);
+      expect(JSON.stringify(res.content)).toMatch(/no text layer.*download_attachment/);
+    });
+
+    it("refuses a file that only starts like a PDF, with a pointer to download_attachment", async () => {
       attachment(Buffer.from("%PDF-1.7\u0000\u0001"));
+      const client = await connect();
+      const res: any = await client.callTool({ name: "read_attachment", arguments: { messageId: "m1", attachmentId: "a1" } });
+      expect(res.isError).toBe(true);
+      expect(JSON.stringify(res.content)).toMatch(/starts like a PDF.*download_attachment/);
+    });
+
+    it("refuses a binary attachment with a pointer to download_attachment", async () => {
+      attachment(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2]));
       const client = await connect();
       const res: any = await client.callTool({ name: "read_attachment", arguments: { messageId: "m1", attachmentId: "a1" } });
       expect(res.isError).toBe(true);

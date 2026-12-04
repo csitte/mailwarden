@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`read_attachment` reads PDFs.** It returns the text layer with `format: "pdf"`, the page count
+  and one entry, pages separated by a blank line, cut and continued like any other text; `pagesRead`
+  appears when not every page was read (at most 500). A scan without a text layer and an encrypted
+  PDF are reported as such, with a pointer to `download_attachment`. The parser (Mozilla's pdf.js, as
+  `unpdf` 2.2.3, pinned exactly, MIT, no further dependencies) runs in a worker thread that is
+  terminated at a heap cap, a 20 s deadline, or 256 MiB of growth of the whole process — the last
+  because a worker's heap cap does not count the binary buffers decompression allocates. A 3 GB
+  deflate bomb in a 1 MB file stops at about 270 MB; four real PDFs of 0.6 to 19 MB took 86 to 391 ms
+  and at most 62 MB. PDFs inside a ZIP are still listed as `binary`. The text layer can hold what a
+  viewer does not show, so it is fenced like a mail body. Wanted since the comparison of 24
+  November 2026.
 - **`mailwarden --revoke`: withdraw the stored authorization at Google.** It sends the refresh token
   to Google's revocation endpoint and then deletes the token file and its key in the OS keystore
   (`--revoke --account <name>` for a named account). Google comes first: when Google cannot be

@@ -266,6 +266,53 @@ try {
     probe?.ok ? probe.lookup : "no keystore here",
   );
 
+  // The PDF reader is a worker file next to dist/pdf-text.js plus the unpdf dependency; both must
+  // be in the tarball. From the sources the tests fall back to dist/, which would hide a file the
+  // package leaves out, so only the installed package can show this.
+  console.log("\nPDF text through the installed package:");
+  const ops = "BT /F1 12 Tf 72 720 Td (smoke pdf ok) Tj ET";
+  const pdfObjects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let pdfSource = "%PDF-1.4\n";
+  const pdfOffsets = pdfObjects.map((o, i) => {
+    const at = pdfSource.length;
+    pdfSource += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    return at;
+  });
+  const xrefAt = pdfSource.length;
+  pdfSource +=
+    "xref\n0 6\n0000000000 65535 f \n" +
+    pdfOffsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("") +
+    `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
+  const pdfProbe = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `const { pdfText } = await import(process.argv[1]);
+       console.log(JSON.stringify(await pdfText(Buffer.from(process.argv[2], "base64"))));`,
+      pathToFileURL(path.join(installed, "dist", "pdf-text.js")).href,
+      Buffer.from(pdfSource, "latin1").toString("base64"),
+    ],
+    { encoding: "utf8" },
+  );
+  let pdf;
+  try {
+    pdf = JSON.parse((pdfProbe.stdout ?? "").trim().split(/\r?\n/).pop() ?? "");
+  } catch {
+    pdf = undefined;
+  }
+  check(
+    "a PDF's text layer is read by the packaged worker",
+    pdfProbe.status === 0 && pdf?.ok === true && pdf.text.includes("smoke pdf ok"),
+    pdf ? JSON.stringify(pdf).slice(0, 120) : (pdfProbe.stderr ?? "").trim().split(/\r?\n/)[0],
+  );
+
   if (failures.length > 0) {
     console.error(`\n✗ ${failures.length} smoke check(s) failed:`);
     for (const f of failures) console.error(`  - ${f}`);

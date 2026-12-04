@@ -350,6 +350,19 @@ A crafted attachment filename tries to escape the download directory.
   unpacks to gigabytes stops at the cap. Archives inside archives are listed, not opened; entry names
   are only shown, never used as paths, and nothing is written to disk. The text it returns is fenced
   and stripped of hidden characters like any mail body — it is what a stranger put in the file.
+- **A PDF is parsed where it can only break itself (since 0.36.0).** A PDF parser is attack surface
+  that a text reader is not: a stream can unpack to gigabytes, a page tree can loop. `read_attachment`
+  hands a PDF (Mozilla's pdf.js, as the `unpdf` package, pinned to one exact version) to a worker
+  thread with three limits, and terminates the thread at the first one reached: a heap cap, a
+  deadline of 20 s, and a cap on the growth of the whole process's memory. The third exists because
+  the heap cap does not count binary buffers, which is what decompression allocates — measured 4 Dec
+  2026, a worker held to 64 MiB of heap allocated 4,000 MB of them untouched. A 1 MB file that
+  inflates to 3 GB stops with "too large" at about 270 MB of growth, and the server goes on. That
+  pdf.js build contains no `eval` or `new Function`, so a font program is never turned into code;
+  fonts, images, XFA forms and scripting are switched off, and anything the worker prints is
+  dropped rather than reaching the JSON-RPC stream. What comes back is the **text layer**, which is
+  not what a viewer shows: text drawn white on white, off the page or under an image is in it. That
+  is the same position as a mail body's hidden HTML text, and the same fencing applies.
 - **A saved attachment is marked as a download, on Windows.** `download_attachment` writes the Mark of
   the Web (`Zone.Identifier`, Internet zone) next to the file, as a browser does for the same
   attachment saved from Gmail, so Windows asks before an executable runs and Office opens a macro
