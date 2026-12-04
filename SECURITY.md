@@ -156,10 +156,12 @@ An email tries to get the assistant to mass-delete or mislabel mail.
   again with the answer. That second call arrives with arguments, answer and state all sent by the
   client, and the handler runs again from the start, mail read again included. So a yes counts only
   for the question it answered: the state the client echoes is signed (HMAC-SHA256 under a key that
-  exists only in the running process), names the tool, is good for one round and for ten minutes,
+  exists only in the running process), names the tool, is spent the first time a round reads it
+  (when the call reaches its dialog), expires ten minutes after it was minted, counted on the
+  process's monotonic clock so that setting the wall clock back revives nothing,
   and carries a digest of what the person saw — tool, every argument, the dialog's text, and what
   the action acts on beyond that text (an unsubscribe's exact URL, a bulk run's thread-to-endpoint
-  list). If any of it comes out different on the second call (a changed argument, a new message
+  list, the bytes of a draft's attachments). If any of it comes out different on the second call (a changed argument, a new message
   that changes a draft's recipients, an opt-out URL that moved within the same host), the yes
   counts for nothing and the person is asked again. A no, a cancel or an unticked form that comes
   with a valid state of this call is a no, even when the question has changed since; an answer
@@ -168,7 +170,14 @@ An email tries to get the assistant to mass-delete or mislabel mail.
   state carries digests only, never the dialog's text. Between the rounds nothing is held: an
   unsubscribe's sender is reserved again only when the answer is in. On 2026-07-28 the client
   states its capabilities on every request, so `ask` and `require` decide per request, as they do
-  on 2025; the SDK rejects a 2026 request that leaves them out. Over HTTP this is the first dialog
+  on 2025; the SDK rejects a 2026 request that leaves them out. Under `ask` that means trusting
+  the client's word: a client that says it cannot show a dialog acts without one, as on 2025. One
+  case is refused under `ask` too: a request that answers a dialog (it carries a state or an
+  answer) while saying it cannot show one, which would otherwise turn the question into a yes nobody
+  gave (since the release after 0.34.0, review of 4 December 2026). The key and the record of spent
+  states live in one process: behind a load balancer with several instances, an answer that reaches
+  another instance than the question is no answer there, and the person is asked again. Run one
+  instance, or route each client to the same one. Over HTTP this is the first dialog
   that works at all: a 2025 request there reaches a fresh server instance that never saw the
   client's handshake, so no capabilities are known, `ask` proceeds unasked (in effect `off`) and
   `require` refuses, as it always has. One mixed case is refused under both `ask` and `require`: a

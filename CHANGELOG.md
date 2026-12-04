@@ -17,15 +17,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Every dialog (`create_filter`, `unsubscribe`, `bulk_unsubscribe`, `create_draft`, `update_draft`)
   now runs on both eras: on 2026-07-28 as an `input_required` result that the client answers by
   calling the tool again. That second call is checked against the first: the echoed state is
-  signed with a key that only the running process holds, good for one round and ten minutes, and
+  signed with a key that only the running process holds, spent the first time a round reads it,
+  valid for ten minutes on the process's monotonic clock, and
   bound to a digest of the tool, every argument, the dialog's text and what the action reaches
-  beyond that text (an unsubscribe's exact URL, a bulk run's thread-to-endpoint list). A yes to a
+  beyond that text (an unsubscribe's exact URL, a bulk run's thread-to-endpoint list, the bytes of
+  a draft's attachments). Under `ask`, a request that answers a dialog while declaring it cannot
+  show one is refused. The answer has to reach the process that asked: over HTTP, run one instance
+  or route each client to the same one. A yes to a
   question that came out different the second time is no yes, and the person is asked again; a no
   stays a no. On 2025 the dialog is unchanged, push-style, with its ten-minute wait. Over HTTP a
   2026-07-28 client gets the dialog, the first time a dialog works there at all; a 2025 request over
   HTTP behaves as before (no capabilities known, so `ask` proceeds and `require` refuses).
   `docs/SDK-2-PLAN.md` step 2; the draft flow was not split into prepare and commit, so on
   2026-07-28 the Gmail reads before a dialog happen once per round.
+
+### Fixed
+- **`--http` checks Host and bearer before it parses the body.** Since 0.2.0 the JSON parser ran
+  first, so an unauthenticated request with a malformed body got Express's error page, which
+  outside `NODE_ENV=production` carries a stack trace with install paths. Errors now answer with a
+  status and a short JSON body only.
+- **`--http` on a loopback address other than 127.0.0.1 checks Host.** Since 0.2.0 only
+  `127.0.0.1`, `localhost` and `::1` counted as loopback, so `MAILWARDEN_HOST=127.0.0.2` switched
+  the DNS-rebinding check off. All of 127.0.0.0/8 counts now, and the Host header is compared
+  case-insensitively.
 
 ## [0.34.0] - 2026-11-25
 

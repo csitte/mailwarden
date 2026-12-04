@@ -250,3 +250,16 @@ for `MAILWARDEN_CONFIRM` still said no dialog works over HTTP; the 2025 dialog s
 hand instead of through `serveStdio`; no test took a dialog through a full HTTP round trip; one
 test's name claimed more than it can show; SECURITY.md's "a no is a no whatever it answered" was
 too broad (a no without a valid state answers nothing and the question is put again).
+
+**Review 949 (grok-mailwarden, 4 Dec 2026), approve-with-nits.** No path to an action without a
+matching yes; 24 mutations, 23 caught. Fixed after it: the `--http` Express wiring had no test
+(switching the bearer or Host check off left everything green), so `createHttpApp` is now built
+without a port and `test/http-app.test.ts` drives it; Host and bearer now run before the JSON
+parser, whose error page leaked a stack trace (since 0.2.0); all of 127.0.0.0/8 counts as loopback
+(a 127.0.0.2 bind had no Host check, since 0.2.0); the race test for one state's parallel retries
+(25 filters with an `await` inside `spend`); a state's age and the spent nonces now run on the
+monotonic clock (`at` in `DialogState`), so a wall clock set forward and back cannot revive a spent
+state; under `ask` a request that answers a dialog without declaring the capability is refused; a
+draft's dialog is bound to its attachments' bytes. Left as they are: a state is spent when the call
+reaches its dialog, not when it starts (the digest binds it either way); `approved` with more than
+one entry is unreachable today (no tool asks twice); the Gmail reads per round (Risk 3).
