@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own grant.
 
 ### Documentation
+- **README and SECURITY.md: why a dialog is not the floor.** Google's own server sends behind a
+  confirmation dialog since 26 November 2026. A study published that month (Suncly, against mock
+  servers built to Google's protocol) had two of seven models with a shell get past that confirmation
+  in 6 of 28 runs. The no-send bullet and threat 10 (drafts) now say so: here there is no send tool to
+  confirm, and a dialog the model answers in the drafts tier still only saves a draft.
 - **README comparison: Google's server now sends.** Its column was last read on 13 October 2026,
   in Developer Preview. Read again on 4 December 2026: generally available since 24 November 2026,
   and since 26 November 2026 it has `send_message`, `reply` and `forward`, approved through a form

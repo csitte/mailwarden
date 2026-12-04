@@ -642,6 +642,11 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
   filter (which would be an exfiltration path). `list_filters` still surfaces any forwarding filter
   already on the account, so you can spot one. The `drafts` tier has no way to send what it saves —
   see [Drafts](#drafts-opt-in--written-here-sent-by-you).
+  Google's own Gmail MCP server has sent mail since 26 November 2026, behind a confirmation dialog;
+  here there is nothing to confirm. A dialog stops a model only where the model cannot reach the
+  client: in [a study published in November 2026](https://www.suncly.com/research/gmail-mcp-prompts),
+  run against mock servers built to Google's documented protocol, two of seven models given a shell
+  got past the confirmation step in 6 of 28 runs, by replaying the approval or patching the client.
   This holds because no such tool exists and none can be
   registered at runtime; for the stronger variant, where *Google* refuses to send rather than
   mailwarden declining to, see **Read-only mode** below. **Read the promise as narrow, because it

@@ -482,6 +482,13 @@ closely, a draft an injected mail shaped — its recipient, or text from elsewhe
   the draft wait for the person's yes in the client's own dialog (MCP elicitation), regardless of
   `MAILWARDEN_CONFIRM`; a client that cannot show one is refused. The answer never passes through the
   model, so an injected mail cannot supply it. A reply within its thread follows `MAILWARDEN_CONFIRM`.
+  The dialog's limit is where the model sits: one that can reach the client (a shell on the same
+  machine, a client it can patch, an HTTP endpoint it can call itself) can answer it. A study
+  published in November 2026 measured exactly that against mock servers built to the protocol of
+  Google's Gmail MCP server: two of seven models got past its confirmation in 6 of 28 runs, by
+  replaying the approval or patching the client
+  ([Suncly](https://www.suncly.com/research/gmail-mcp-prompts)). This is why the tier never sends:
+  a dialog answered by the model still only saves a draft, which a person reads before sending.
 - **The narrow opt-out, for the owner's own address.** `MAILWARDEN_DRAFT_SELF_WITHOUT_DIALOG=1` (off by
   default; only `1` counts) lets a draft be saved without the dialog when *every* new recipient is the
   account's own address, as the profile reports it, compared case-insensitively and exactly — an
