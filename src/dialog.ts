@@ -115,6 +115,14 @@ export function requestCanAsk(ctx: Pick<ServerContext, "mcpReq">): boolean {
 }
 
 /**
+ * Whether this request comes back with an answer to a dialog: an echoed state, or input responses.
+ * A request that does, from a client that says it cannot show one, is refused (tools.ts, MW03).
+ */
+export function answersADialog(ctx: Pick<ServerContext, "mcpReq">): boolean {
+  return typeof ctx.mcpReq.requestState?.() === "string" || ctx.mcpReq.inputResponses !== undefined;
+}
+
+/**
  * Whether that dialog can be a form, the kind mailwarden puts. Per the spec an empty `elicitation`
  * object means form; one that names modes must name `form`. A client that offers only URL mode is
  * refused cleanly (in tools.ts), as `elicitInput` refuses it on 2025, instead of the SDK's -32021

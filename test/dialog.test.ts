@@ -246,7 +246,7 @@ async function wire(envelope: Record<string, unknown> = ENVELOPE) {
   ct.onmessage = (m: any) => m.id !== undefined && answers.set(String(m.id), m);
   await ct.start();
   let n = 0;
-  return async (name: string, args: Record<string, unknown>, extra: { answer?: unknown; state?: string } = {}): Promise<Wire> => {
+  return async (name: string, args: Record<string, unknown>, extra: { answer?: unknown; state?: string; envelope?: Record<string, unknown> } = {}): Promise<Wire> => {
     const id = `c${++n}`;
     await ct.send({
       jsonrpc: "2.0",
@@ -255,7 +255,7 @@ async function wire(envelope: Record<string, unknown> = ENVELOPE) {
       params: {
         name,
         arguments: args,
-        _meta: envelope,
+        _meta: extra.envelope ?? envelope,
         ...(extra.answer !== undefined ? { inputResponses: { confirm: extra.answer } } : {}),
         ...(extra.state !== undefined ? { requestState: extra.state } : {}),
       },
@@ -391,6 +391,43 @@ describe("create_filter over 2026-07-28, re-entry", () => {
       const call = await wire({ ...ENVELOPE, "io.modelcontextprotocol/clientCapabilities": { elicitation } });
       asksAgain(await call("create_filter", args));
     }
+  });
+
+  // Review 949, MW03: under ask, the capability of each request decides. A client asked in the first
+  // round that answers without the capability used to get the action without the answer.
+  describe("ask, when the answer comes back without the capability", () => {
+    const NO_CAP = { ...ENVELOPE, "io.modelcontextprotocol/clientCapabilities": {} };
+
+    it("a state and a yes from a request that cannot show dialogs: refused, nothing created", async () => {
+      vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
+      const created = filterApi();
+      const call = await wire();
+      const r1 = await call("create_filter", args);
+      asksAgain(r1);
+      const r2 = await call("create_filter", args, { answer: YES_WIRE, state: r1.result.requestState, envelope: NO_CAP });
+      expect(r2.result.isError).toBe(true);
+      expect(JSON.stringify(r2.result.content)).toMatch(/declined_by_user[\s\S]*answers a confirmation dialog/);
+      expect(created).toEqual([]);
+    });
+
+    it("the state alone, or the answer alone, is refused the same way", async () => {
+      vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
+      const created = filterApi();
+      const call = await wire();
+      const r1 = await call("create_filter", args);
+      expect((await call("create_filter", args, { state: r1.result.requestState, envelope: NO_CAP })).result.isError).toBe(true);
+      expect((await call("create_filter", args, { answer: YES_WIRE, envelope: NO_CAP })).result.isError).toBe(true);
+      expect(created).toEqual([]);
+    });
+
+    it("a client that never offers dialogs, answering nothing, still acts without one, as ask says", async () => {
+      vi.stubEnv("MAILWARDEN_CONFIRM", "ask");
+      const created = filterApi();
+      const call = await wire(NO_CAP);
+      const r = await call("create_filter", args);
+      expect(r.result.isError).toBeFalsy();
+      expect(created).toHaveLength(1);
+    });
   });
 
   it("require, on a request that declares no elicitation: refused, nothing created", async () => {

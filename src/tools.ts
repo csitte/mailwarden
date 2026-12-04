@@ -22,7 +22,7 @@ import { UNDO_LIMIT } from "./undo.js";
 import { PREVIEW_TTL_MS, PreviewStore, previewDrift } from "./preview.js";
 import { compareFilters } from "./filter-preview.js";
 import { attachmentText, AttachmentTextError, DEFAULT_LIMITS, MAX_CHARS_CEILING, MAX_NAME_CHARS, MAX_PATTERN_CHARS } from "./attachment-text.js";
-import { beginRound, NeedsConfirmation, requestCanAsk, requestCanShowForm, roundOf } from "./dialog.js";
+import { answersADialog, beginRound, NeedsConfirmation, requestCanAsk, requestCanShowForm, roundOf } from "./dialog.js";
 import {
   CONFIRM_SCHEMA,
   confirmPlan,
@@ -189,9 +189,17 @@ function dialogEra(server: McpServer, ctx: CallContext): string | undefined {
  * `confirmPlan` for this request. On 2026-07-28 the client states its capabilities on every
  * request, and those decide; on 2025 the ones it gave at `initialize`, and a request that brings a
  * 2026 envelope to a 2025 instance is refused (`requestEraWithoutDialog`).
+ *
+ * One 2026 request is refused even under `ask`: one that answers a dialog (it carries a state or an
+ * answer) while saying it cannot show one. `ask` lets a client that never offers dialogs act without
+ * one; a client that was asked and then drops the capability for the answer would otherwise get the
+ * action without the answer (review 949, MW03).
  */
 function dialogPlan(server: McpServer, ctx: CallContext, mode: ConfirmMode): ConfirmPlan {
-  if (servesMultiRound(server)) return confirmPlan(mode, requestCanAsk(ctx));
+  if (servesMultiRound(server)) {
+    const canAsk = requestCanAsk(ctx);
+    return confirmPlan(mode, canAsk, !canAsk && answersADialog(ctx));
+  }
   return confirmPlan(
     mode,
     server.server.getClientCapabilities()?.elicitation !== undefined,
@@ -215,6 +223,13 @@ async function confirmWithUser(
   const plan = dialogPlan(server, ctx, mode);
   if (plan === "proceed") return false;
   if (servesMultiRound(server)) {
+    if (plan === "refuse" && !requestCanAsk(ctx) && answersADialog(ctx)) {
+      throw new ToolError(
+        "declined_by_user",
+        "This request answers a confirmation dialog but says the client cannot show one, so the answer counts for nothing. " +
+          "Nothing was done; a call from a client that offers dialogs puts the question again.",
+      );
+    }
     if (plan === "refuse") {
       throw new ToolError(
         "declined_by_user",
