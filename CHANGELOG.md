@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is dead everywhere, so this also ends a copy that leaked. Until now the only way was the Google
   account page. Refused next to `--auth` and `--demo`. Adopted from `aaronsb/google-workspace-mcp`,
   which revokes when an account is removed since v4.10.0.
+- **`webLink` on every `search` hit and on `get_thread`: the thread in Gmail, one click away.**
+  `https://mail.google.com/mail/?authuser=<this mailbox>#all/<threadId>`, so that a browser signed in
+  to several Google accounts opens the right one (`/u/0/` opens whichever signed in first). The
+  address comes from one `getProfile` per process, not per call; when it cannot be read the link is
+  left out and the search goes on. For a person to click, not a URL to fetch. Google's own server
+  returns a `viewUrl` for the same purpose, and the gap was noted in the comparison of 24 November
+  2026.
 - **`scripts/probe-scopes.mjs`: what a Gmail scope may call, measured.** Google's MCP tool
   reference names scopes its scope list does not (`gmail.messages.modify`, `gmail.modify.restricted`,
   `gmail.send.self`, among others). The script asks for one scope per browser consent and calls each

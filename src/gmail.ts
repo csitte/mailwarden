@@ -28,6 +28,7 @@ import {
 } from "./threadview.js";
 import { sanitizeStructured } from "./sanitize.js";
 import { markAsDownloaded } from "./motw.js";
+import { gmailWebLink } from "./weblink.js";
 
 export interface ThreadSummary {
   threadId: string;
@@ -79,6 +80,11 @@ export interface ThreadSummary {
    * newsletter stays a newsletter after the user replies to it). Empty = nothing declared.
    */
   signals: Signal[];
+  /**
+   * Opens the thread in Gmail's web interface, in the account this server serves (see weblink.ts).
+   * For a person to click; absent when the mailbox address could not be read.
+   */
+  webLink?: string;
 }
 
 export interface Attachment {
@@ -206,7 +212,7 @@ export interface LinkFields {
   linksOmitted?: number;
 }
 
-export type GetThreadResult = { threadId: string; messageCount: number; omittedMessages: number } & (
+export type GetThreadResult = { threadId: string; messageCount: number; omittedMessages: number; webLink?: string } & (
   | { messages: (ParsedMessage & LinkFields)[]; metadataOnly?: undefined; bodies?: undefined }
   | { messages: (TrimmedMessage & LinkFields)[]; metadataOnly?: undefined; bodies: "text" | "new" | "none" }
   | { messages: MessageHeaders[]; metadataOnly: true; bodies?: undefined }
@@ -1077,6 +1083,9 @@ export interface SearchResult {
 }
 
 /** Thin wrapper over the native Gmail API. Every call is live — no cache. */
+/** The mailbox address per auth client, see `Gmail.ownAddress`. Weak: a dropped client takes its entry with it. */
+const ADDRESS_CACHE = new WeakMap<object, Promise<string | null>>();
+
 export class Gmail {
   private api: gmail_v1.Gmail;
 
@@ -1088,6 +1097,30 @@ export class Gmail {
     this.api = isGmailApi(authOrApi)
       ? authOrApi
       : gmailApi({ version: "v1", auth: authOrApi });
+    this.identity = authOrApi;
+  }
+
+  /** What the mailbox address is cached under: the auth client, which outlives this wrapper. */
+  private readonly identity: object;
+
+  /**
+   * The mailbox's own address, for web links: one `getProfile` per auth client and process, not
+   * per call (a `Gmail` is built per tool call around the one cached client). Never throws — a link
+   * is a convenience, and a search must not fail over it; a failed read is not cached, so the next
+   * call tries again.
+   */
+  private async ownAddress(): Promise<string | null> {
+    let pending = ADDRESS_CACHE.get(this.identity);
+    if (!pending) {
+      pending = this.getProfile().then(
+        (p) => p.emailAddress || null,
+        () => null,
+      );
+      ADDRESS_CACHE.set(this.identity, pending);
+    }
+    const address = await pending;
+    if (address === null) ADDRESS_CACHE.delete(this.identity);
+    return address;
   }
 
   /** Every API call goes through here: 429/5xx are retried with backoff (see `withBackoff`). */
@@ -1201,6 +1234,13 @@ export class Gmail {
           ...summarizeAttachments(msgs.flatMap((m) => collectAttachments(m))),
           signals: messageSignals(msgs[0]),
         });
+      }
+    }
+    if (out.length) {
+      const address = await this.ownAddress();
+      for (const t of out) {
+        const webLink = gmailWebLink(t.threadId, address);
+        if (webLink) t.webLink = webLink;
       }
     }
     // The token resumes AFTER the last list page fetched. Exact for unfiltered
@@ -1399,7 +1439,8 @@ export class Gmail {
     // Selection happens here, after the fetch: Gmail hands over the whole thread whatever is
     // asked, so `lastN` changes the size of the answer, never the cost of the call.
     const { messages, omitted } = selectMessages(parsed, opts);
-    const counts = { threadId, messageCount: parsed.length, omittedMessages: omitted };
+    const webLink = gmailWebLink(threadId, await this.ownAddress());
+    const counts = { threadId, messageCount: parsed.length, omittedMessages: omitted, ...(webLink ? { webLink } : {}) };
     if (!full) {
       return {
         ...counts,
