@@ -69,8 +69,8 @@ recorded per version in [`CHANGELOG.md`](../CHANGELOG.md) — this file only kee
    `server/discover`, Zod 4), tracked in [issue #8](https://github.com/csitte/mailwarden/issues/8).
    Planned in [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md) as two steps. Step 1 (the SDK swap, held at
    the 2025 protocol revisions so the confirmation dialogs keep working) shipped in 0.32.0. Step 2
-   (the dialogs as `input_required`, and serving 2026-07-28) was built on 1 December 2026 and is
-   not released yet.
+   (the dialogs as `input_required`, and serving 2026-07-28) was built on 1 December 2026 and
+   shipped in 0.35.0.
 
 That is the whole list, and the short list is the finding rather than an omission. The September
 2026 survey turned up no capability gap worth closing: of the five servers in the README's
