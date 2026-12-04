@@ -74,7 +74,9 @@ From the comparison of 4 December 2026:
    `scripts/probe-scopes.mjs` measures it; the measurement needs one browser consent per scope.
 2. ~~**Text from PDF attachments** in `read_attachment`.~~ Built 4 December 2026, unreleased: the
    text layer, parsed in a worker thread with memory, growth and time limits (`unpdf`, exact pin).
-3. **An undo that outlives the conversation** — a local record of the label changes mailwarden
+3. ~~**An undo that outlives the conversation**~~ Built 4 December 2026, unreleased, opt-in
+   (`MAILWARDEN_JOURNAL=1`, `undo_since`; decision Chris, ids and labels only, 30 days). The
+   original note: **An undo that outlives the conversation** — a local record of the label changes mailwarden
    made, so that "undo what you did this morning" works after the session that did it ended
    (`TrainedLoop/mailhub-mcp` and `obeddiaz/safe-mail-mcp` keep one). Today `undo: true` returns
    the inverse to the caller and keeps nothing. A record on disk would be local state beyond the

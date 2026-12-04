@@ -425,7 +425,8 @@ A deviation means stop, not think.
 ### Where's my data? How do I uninstall?
 
 Local state is one directory: `~/.mailwarden/` — `credentials.json`, `token.json`, and one
-`token.<account>.json` per named account. A complete uninstall is: revoke each account, then delete
+`token.<account>.json` per named account; with `MAILWARDEN_JOURNAL=1` also `journal.jsonl` (and
+`journal.<account>.jsonl`), the ids and labels `undo_since` needs. A complete uninstall is: revoke each account, then delete
 the directory.
 
 ```bash

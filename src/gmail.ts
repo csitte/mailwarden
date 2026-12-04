@@ -14,7 +14,8 @@ export { decodeRfc2047 };
 import { parseAuthentication, type Authentication } from "./authentication.js";
 import { canCarryColor, labelColorHint, type LabelColor } from "./labels.js";
 import { summarizeHistory, type HistorySummary, type RawHistoryRecord } from "./history.js";
-import { buildUndo, type UndoPlan } from "./undo.js";
+import { buildUndo, UNDO_LIMIT, type UndoPlan } from "./undo.js";
+import { recorder } from "./journal.js";
 import type { ThreadTail } from "./followups.js";
 import { renderThread, type ExportFormat } from "./export.js";
 import { hiddenTextLength, linksOf, type MailLink } from "./html.js";
@@ -1490,6 +1491,9 @@ export class Gmail {
 
   /** One thread, label IDS already resolved — the step `modifyThreads` repeats per thread. */
   async modifyThreadLabelIds(threadId: string, addLabelIds: string[], removeLabelIds: string[]): Promise<void> {
+    // With the change journal on, the labels are read first: the inverse needs the state before.
+    const rec = recorder();
+    const before = rec ? await this.readLabelsBack([threadId]) : undefined;
     await this.req(() =>
       this.api.users.threads.modify({
         userId: "me",
@@ -1497,6 +1501,25 @@ export class Gmail {
         requestBody: { addLabelIds, removeLabelIds },
       }),
     );
+    if (rec && before) {
+      if (before.size === 0) rec.notRecorded.push(`thread ${threadId}: its labels could not be read before the change`);
+      else this.recordLabels(rec, [...before.keys()].map((id) => ({ id, threadId })), addLabelIds, removeLabelIds, before);
+    }
+  }
+
+  /** Put the inverse of a label change into the journal entry of the running tool call. */
+  private recordLabels(
+    rec: NonNullable<ReturnType<typeof recorder>>,
+    refs: MessageRef[],
+    addLabelIds: string[],
+    removeLabelIds: string[],
+    before: Map<string, string[]>,
+  ): void {
+    const plan = buildUndo(refs, addLabelIds, removeLabelIds, before);
+    for (const step of plan.steps) rec.ops.push({ kind: "labels", ...step });
+    if (plan.unknown.length > 0) {
+      rec.notRecorded.push(`${plan.unknown.length} message(s) whose labels could not be read before the change`);
+    }
   }
 
   /**
@@ -1666,7 +1689,8 @@ export class Gmail {
       undo?: boolean;
       /**
        * Threads to read back for `verify`, when `refs` carry no thread ids — as when an undo
-       * plan is replayed, which names its threads per step rather than per message.
+       * plan is replayed, which names its threads per step rather than per message. The change
+       * journal reads the same threads before the write, with or without `verify`.
        */
       verifyThreads?: string[];
     } = {},
@@ -1685,6 +1709,17 @@ export class Gmail {
         "upstream_unavailable",
         `An undo was requested, and the labels of ${unread} of ${refs.length} messages could not be read before the change, so nothing was written. Retry in a minute, or run without undo.`,
       );
+    }
+    // The change journal needs the same prior state. A change too large to read first is recorded
+    // as not undoable rather than slowed down: 500 messages, the size of an undo plan.
+    const rec = recorder();
+    const threadOf = new Map<string, string>();
+    let journalBefore: Map<string, string[]> | undefined;
+    if (rec && refs.length > UNDO_LIMIT) {
+      rec.notRecorded.push(`${refs.length} messages changed at once, more than the journal records per change (${UNDO_LIMIT})`);
+    } else if (rec) {
+      const threads = new Set([...refs.map((r) => r.threadId), ...(opts.verifyThreads ?? [])].filter((t) => t !== ""));
+      journalBefore = before ?? (await this.readLabelsBack([...threads], threadOf));
     }
     const { addLabelIds, removeLabelIds } = await this.resolveLabelIds(add, remove);
     const submittedThreads = new Set<string>();
@@ -1723,6 +1758,16 @@ export class Gmail {
         removeLabelIds,
       );
     }
+    if (rec && journalBefore) {
+      const submitted = new Set(submittedIds);
+      this.recordLabels(
+        rec,
+        refs.filter((r) => submitted.has(r.id)).map((r) => ({ id: r.id, threadId: r.threadId || threadOf.get(r.id) || "" })),
+        addLabelIds,
+        removeLabelIds,
+        journalBefore,
+      );
+    }
     if (before) {
       const submitted = new Set(submittedIds);
       result.undo = buildUndo(
@@ -1736,8 +1781,8 @@ export class Gmail {
   }
 
   /** Every message's live labels in these threads — see `readLabelsBack`. */
-  async readLabels(threadIds: string[]): Promise<Map<string, string[]>> {
-    return this.readLabelsBack(threadIds);
+  async readLabels(threadIds: string[], threadOf?: Map<string, string>): Promise<Map<string, string[]>> {
+    return this.readLabelsBack(threadIds, threadOf);
   }
 
   /**
@@ -1754,7 +1799,7 @@ export class Gmail {
    * messages in `unverifiable`: not knowing an outcome and knowing a bad one are
    * different answers, and only one of them justifies a retry.
    */
-  private async readLabelsBack(threadIds: string[]): Promise<Map<string, string[]>> {
+  private async readLabelsBack(threadIds: string[], threadOf?: Map<string, string>): Promise<Map<string, string[]>> {
     const out = new Map<string, string[]>();
     for (let i = 0; i < threadIds.length; i += GET_CONCURRENCY) {
       const chunk = threadIds.slice(i, i + GET_CONCURRENCY);
@@ -1766,7 +1811,9 @@ export class Gmail {
       for (const s of settled) {
         if (s.status !== "fulfilled") continue;
         for (const m of s.value.data.messages ?? []) {
-          if (m.id) out.set(m.id, m.labelIds ?? []);
+          if (!m.id) continue;
+          out.set(m.id, m.labelIds ?? []);
+          if (threadOf && m.threadId) threadOf.set(m.id, m.threadId);
         }
       }
       // Out of quota: stop reading rather than wait once more per chunk. The write has already
@@ -1778,11 +1825,36 @@ export class Gmail {
   }
 
   async trash(threadId: string): Promise<void> {
+    const rec = recorder();
+    const before = rec ? await this.readLabelsBack([threadId]) : undefined;
     await this.req(() => this.api.users.threads.trash({ userId: "me", id: threadId }));
+    if (rec && before) this.recordTrash(rec, "trashed", threadId, before);
   }
 
   async untrash(threadId: string): Promise<void> {
+    const rec = recorder();
+    const before = rec ? await this.readLabelsBack([threadId]) : undefined;
     await this.req(() => this.api.users.threads.untrash({ userId: "me", id: threadId }));
+    if (rec && before) this.recordTrash(rec, "untrashed", threadId, before);
+  }
+
+  /** A thread moved into or out of the trash, for the journal — only when it actually moved. */
+  private recordTrash(
+    rec: NonNullable<ReturnType<typeof recorder>>,
+    kind: "trashed" | "untrashed",
+    threadId: string,
+    before: Map<string, string[]>,
+  ): void {
+    if (before.size === 0) {
+      rec.notRecorded.push(`thread ${threadId}: its labels could not be read before it was ${kind}`);
+      return;
+    }
+    const ids = [...before.keys()];
+    const moved =
+      kind === "trashed"
+        ? ids.some((id) => !before.get(id)!.includes("TRASH"))
+        : ids.some((id) => before.get(id)!.includes("TRASH"));
+    if (moved) rec.ops.push({ kind, threadId, messageIds: ids });
   }
 
   /**

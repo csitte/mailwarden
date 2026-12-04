@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`undo_since` and the change journal (opt-in, `MAILWARDEN_JOURNAL=1`): undo what mailwarden did,
+  also after the conversation ended.** With the journal on, every label change of the `manage` tier
+  (archive, labels, read state, trash and untrash, snooze, bulk changes, a filter applied to existing
+  mail) reads the affected threads' labels first and appends the exact inverse to
+  `~/.mailwarden/journal.jsonl`, one line per tool call, also when the call fails halfway. It holds
+  message, thread and label ids, a time and a tool name; no subject, sender or text; entries older
+  than 30 days are dropped at start. `undo_since` takes `since` (`3h`, `2d` or an ISO time), lists the
+  changes and what reverting would do, and changes nothing without `apply: true`. Each change is
+  reverted only where the message still shows it: a message moved by hand since is left alone and
+  listed in `changedSince`, so a second run changes nothing. A change of more than 500 messages at
+  once is recorded as not undoable instead of read first. Costs one `threads.get` (40 units) per
+  changed thread. First local state beyond the token; decided by Chris on 4 December 2026.
+  `TrainedLoop/mailhub-mcp` and `obeddiaz/safe-mail-mcp` keep such a record.
 - **`read_attachment` reads PDFs.** It returns the text layer with `format: "pdf"`, the page count
   and one entry, pages separated by a blank line, cut and continued like any other text; `pagesRead`
   appears when not every page was read (at most 500). A scan without a text layer and an encrypted

@@ -17,7 +17,13 @@ importantly — what it deliberately does **not** protect against.
 
 `mailwarden` is a stateless capability layer. It keeps **no mailbox mirror and no search index** —
 every operation hits the live Gmail API. The only local state is the OAuth token in `~/.mailwarden/`
-(`token.json`, plus one `token.<account>.json` per named account when multiple accounts are used).
+(`token.json`, plus one `token.<account>.json` per named account when multiple accounts are used),
+and, only when the operator sets `MAILWARDEN_JOURNAL=1` (since 0.36.0), a change journal next to it
+(`journal.jsonl`, `journal.<account>.jsonl`, mode `0600`). The journal holds the inverse of each
+label change mailwarden made — message, thread and label ids, a time, a tool name — so `undo_since`
+can take it back later; no subject, sender, snippet or body. Entries older than 30 days are dropped
+when the server starts. It is not encrypted: ids say which messages were touched, not what they say,
+and turning an id into a message needs the token.
 In memory, and only for as long as the process runs, it holds two short-lived lists and nothing
 else: the senders `unsubscribe` and `bulk_unsubscribe` already contacted (kept until the process ends), and the message ids of a `bulk_modify` dry
 run behind its `previewToken` (at most twenty sets, each for 30 minutes — ids, never content).

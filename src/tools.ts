@@ -1,7 +1,7 @@
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Gmail, classifyBatchModify, filterCriteriaToQuery, looksLikeLabelId, unverifiedPredicates } from "./gmail.js";
-import { hasFilterScope, readGrantedScopes, activeAccount } from "./auth.js";
+import { hasFilterScope, readGrantedScopes, activeAccount, CONFIG_DIR } from "./auth.js";
 import { demoMode, gmailClient, unsubscribeDeps } from "./source.js";
 import { snooze, unsnooze, listSnoozed, sweepSnoozed } from "./snooze.js";
 import { buildDigest, friendlyLabelName } from "./digest.js";
@@ -19,6 +19,21 @@ import { fenceOutput, sanitizeStructured } from "./sanitize.js";
 import { classifyError } from "./errors.js";
 import { ToolError } from "./cli.js";
 import { UNDO_LIMIT } from "./undo.js";
+import {
+  involved,
+  JOURNAL_RETENTION_DAYS,
+  journalOn,
+  journalPath,
+  parseSince,
+  planUndo,
+  pruneJournal,
+  readJournal,
+  resolveJournal,
+  runJournaled,
+  setJournalFile,
+  withoutJournal,
+  type JournalEntry,
+} from "./journal.js";
 import { PREVIEW_TTL_MS, PreviewStore, previewDrift } from "./preview.js";
 import { compareFilters } from "./filter-preview.js";
 import {
@@ -326,7 +341,7 @@ function guarded(server: McpServer): McpServer["registerTool"] {
         const ctx = args[args.length - 1] as CallContext;
         const round = beginRound(name, args.length > 1 ? args[0] : undefined, ctx);
         try {
-          return await cb(...args);
+          return await runJournaled(name, async () => await cb(...args));
         } catch (err) {
           if (err instanceof NeedsConfirmation) return round.inputRequiredFor(err);
           return fail(await explainScopeFailure(err));
@@ -518,6 +533,15 @@ const unsubscribeOptionsSchema = z.object({
 export function registerTools(server: McpServer): void {
   const tiers = resolveEnabledTiers(process.env);
   const confirmMode = resolveConfirmMode(process.env);
+  // The demo never writes to the disk; a journal there would record a mailbox that vanishes.
+  const journal = resolveJournal(process.env) && tiers.has("manage") && !demoMode();
+  if (journal) {
+    const file = journalPath(CONFIG_DIR, activeAccount());
+    setJournalFile(file);
+    pruneJournal(file).catch((err: Error) => console.error(`mailwarden: could not prune the change journal (${err.message}).`));
+  } else {
+    setJournalFile(undefined);
+  }
   if (tiers.has("read")) registerReadTools(server);
   if (tiers.has("manage")) registerManageTools(server, confirmMode);
   if (tiers.has("filters")) {
@@ -1046,6 +1070,156 @@ function registerReadTools(server: McpServer): void {
 
 }
 
+/** Threads an undo_since reads at most before planning: one `threads.get` each. */
+const UNDO_SINCE_THREAD_LIMIT = 1000;
+
+function registerUndoSince(registerTool: McpServer["registerTool"]): void {
+  registerTool(
+    "undo_since",
+    {
+      description:
+        "Take back the label changes mailwarden made since a point in time — archive, labels, read state, trash, snooze, bulk changes — also when they were made in an earlier conversation. " +
+        `Only available when the operator turned the change journal on (MAILWARDEN_JOURNAL=1); it holds ${JOURNAL_RETENTION_DAYS} days, ids and labels only. ` +
+        "`since` is a duration back from now (`90m`, `3h`, `2d`) or an ISO 8601 time. " +
+        "WITHOUT `apply: true` NOTHING IS CHANGED: the answer lists the recorded changes (time, tool, labels, counts) and what reverting them would do. Show that to the user and call again with apply:true only after they agree. " +
+        "Each change is reverted only where the message still shows it: a message whose labels were changed since, by hand or otherwise, is left alone and listed in `changedSince`. Several changes to one message are taken back newest first and applied as one. " +
+        "Changes made without a recorded inverse are named in `notRecorded` (more than 500 messages in one change, or a read that failed before it). A label created by a change stays in the mailbox. A whole thread trashed by a change comes back whole, also a message that was in the trash before. undo_since's own changes are not recorded. " +
+        "USE WHEN: the user wants mailwarden's changes from earlier undone — 'undo what you did this morning'. " +
+        "DO NOT USE: right after a bulk_modify that returned `undo` (use undo_bulk_modify), or for changes made outside mailwarden — those are not in the journal. " +
+        "SIDE EFFECTS: with apply:true, label changes and trash/untrash on the listed threads; reversible again by hand.",
+      inputSchema: {
+        since: z.string().min(1).max(64),
+        apply: z.boolean().default(false),
+      },
+      outputSchema: {
+        since: z.string(),
+        applied: z.boolean(),
+        entries: z.array(
+          z.object({
+            at: z.string(),
+            tool: z.string(),
+            messages: z.number(),
+            added: z.array(z.string()).optional(),
+            removed: z.array(z.string()).optional(),
+            trashedThreads: z.number().optional(),
+            untrashedThreads: z.number().optional(),
+            notRecorded: z.array(z.string()).optional(),
+          }),
+        ),
+        moreEntries: z.number().optional(),
+        revert: z.object({
+          messages: z.number(),
+          untrashThreads: z.number(),
+          trashThreads: z.number(),
+        }),
+        changedSince: z.array(z.string()),
+        changedSinceCount: z.number(),
+        unreadable: z.number(),
+        submittedMessages: z.number().optional(),
+        failed: z.array(z.object({ ids: z.array(z.string()), error: z.string() })).optional(),
+      },
+      annotations: { title: "Undo changes since a time", ...write, destructiveHint: true, idempotentHint: false },
+    },
+    async ({ since, apply }) => {
+      let at: number;
+      try {
+        at = parseSince(since, Date.now());
+      } catch (err) {
+        throw new ToolError("invalid_input", (err as Error).message);
+      }
+      const entries = readJournal(journalPath(CONFIG_DIR, activeAccount())).filter((e) => Date.parse(e.at) >= at);
+      const sinceIso = new Date(at).toISOString();
+      const { threadIds } = involved(entries);
+      if (threadIds.length > UNDO_SINCE_THREAD_LIMIT) {
+        throw new ToolError(
+          "invalid_input",
+          `The changes since ${sinceIso} touch ${threadIds.length} threads; undo_since reads at most ${UNDO_SINCE_THREAD_LIMIT} before planning. Choose a later since.`,
+        );
+      }
+      const gmail = await client();
+      const threadOf = new Map<string, string>();
+      const current = threadIds.length > 0 ? await gmail.readLabels(threadIds, threadOf) : new Map<string, string[]>();
+      const plan = planUndo(entries, current, threadOf);
+      const names = new Map<string, string>();
+      if (entries.length > 0) {
+        for (const l of await gmail.listLabels()) names.set(l.id, l.type === "system" ? l.id : l.name);
+      }
+      const shown = entries.slice(-50).reverse();
+      const base = {
+        since: sinceIso,
+        entries: shown.map((e) => summarizeEntry(e, names)),
+        ...(entries.length > shown.length ? { moreEntries: entries.length - shown.length } : {}),
+        revert: {
+          messages: plan.steps.reduce((n, s) => n + s.messageIds.length, 0),
+          untrashThreads: plan.untrash.length,
+          trashThreads: plan.trash.length,
+        },
+        changedSince: plan.changedSince.slice(0, 50),
+        changedSinceCount: plan.changedSince.length,
+        unreadable: plan.unreadable.length,
+      };
+      if (!apply) return ok({ ...base, applied: false });
+      const failed: { ids: string[]; error: string }[] = [];
+      let submittedMessages = 0;
+      await withoutJournal(async () => {
+        for (const t of plan.untrash) {
+          try {
+            await gmail.untrash(t);
+          } catch (err) {
+            failed.push({ ids: [t], error: (err as Error).message });
+          }
+        }
+        for (const step of plan.steps) {
+          const res = await gmail.batchModifyMessages(
+            step.messageIds.map((id) => ({ id, threadId: threadOf.get(id) ?? "" })),
+            step.add,
+            step.remove,
+          );
+          submittedMessages += res.submittedMessages;
+          for (const f of res.failed) failed.push({ ids: f.messageIds, error: f.error });
+        }
+        for (const t of plan.trash) {
+          try {
+            await gmail.trash(t);
+          } catch (err) {
+            failed.push({ ids: [t], error: (err as Error).message });
+          }
+        }
+      });
+      return ok({ ...base, applied: true, submittedMessages, failed });
+    },
+  );
+}
+
+/** One journal entry as the user reads it: what the call did, not its inverse. */
+function summarizeEntry(e: JournalEntry, names: Map<string, string>) {
+  const name = (id: string) => names.get(id) ?? id;
+  const messages = new Set<string>();
+  const added = new Set<string>();
+  const removed = new Set<string>();
+  let trashed = 0;
+  let untrashed = 0;
+  for (const op of e.ops) {
+    op.messageIds.forEach((m) => messages.add(m));
+    if (op.kind === "labels") {
+      // The inverse adds what the call removed and removes what it added.
+      op.remove.forEach((l) => added.add(name(l)));
+      op.add.forEach((l) => removed.add(name(l)));
+    } else if (op.kind === "trashed") trashed++;
+    else untrashed++;
+  }
+  return {
+    at: e.at,
+    tool: e.tool,
+    messages: messages.size,
+    ...(added.size > 0 ? { added: [...added].sort() } : {}),
+    ...(removed.size > 0 ? { removed: [...removed].sort() } : {}),
+    ...(trashed > 0 ? { trashedThreads: trashed } : {}),
+    ...(untrashed > 0 ? { untrashedThreads: untrashed } : {}),
+    ...(e.notRecorded ? { notRecorded: e.notRecorded } : {}),
+  };
+}
+
 function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void {
   const registerTool = guarded(server);
   // One per server instance: a bulk_modify dry run holds its match set here until the write that
@@ -1371,6 +1545,9 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
           step.messageIds.map((id) => ({ id, threadId: "" })),
           step.add,
           step.remove,
+          // Not for verifying (that reads all steps' threads once, below): the change journal reads
+          // these threads before the write, and without them it could not record this step.
+          { verifyThreads: step.threadIds },
         );
         submittedMessages += res.submittedMessages;
         failed.push(...res.failed);
@@ -1389,6 +1566,8 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
       return ok({ submittedMessages, verified, failed });
     },
   );
+
+  if (journalOn()) registerUndoSince(registerTool);
 
   registerTool(
     "archive",
