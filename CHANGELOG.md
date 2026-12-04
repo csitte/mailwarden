@@ -28,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **README comparison: Google's server now sends.** Its column was last read on 13 October 2026,
   in Developer Preview. Read again on 4 December 2026: generally available since 24 November 2026,
   and since 26 November 2026 it has `send_message`, `reply` and `forward`, approved through a form
-  dialog where the client supports one and left off a second endpoint for clients that do not. The
+  dialog where the client supports one and user or admin policy asks for it, and left off a second
+  endpoint for clients that do not. The
   send cell said "draft-only" and now says it sends; the filter cell said "—" and now says "labels
   only, never forwarding", since its `create_filter` can only add and remove labels. The intro
   sentence and the addendum paragraph said it had no trash and no filters; both are corrected.
