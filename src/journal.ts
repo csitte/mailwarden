@@ -29,9 +29,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export type JournalOp =
   /** Label change: `add` the labels these messages lost, `remove` the ones they gained. */
   | ({ kind: "labels" } & UndoStep)
-  /** The call trashed this thread: the inverse is untrash. */
+  /** The call trashed these messages of the thread (those not in the trash before): the inverse is untrash. */
   | { kind: "trashed"; threadId: string; messageIds: string[] }
-  /** The call took this thread out of the trash: the inverse is trash. */
+  /** The call took these messages of the thread out of the trash: the inverse is trash. */
   | { kind: "untrashed"; threadId: string; messageIds: string[] };
 
 export interface JournalEntry {
@@ -209,9 +209,12 @@ export interface UndoPlanStep {
 }
 
 export interface SinceUndoPlan {
-  /** Label changes to make, grouped by identical change. */
+  /**
+   * Label changes to make, grouped by identical change. TRASH appears here only for a message
+   * whose thread moves in part: the rest of that thread stays where it is.
+   */
   steps: UndoPlanStep[];
-  /** Threads to take out of the trash, and to put back in it. */
+  /** Threads to take out of the trash, and to put back in it, as a whole. */
   untrash: string[];
   trash: string[];
   /** Messages whose labels no longer show the recorded change: left alone. */
@@ -270,18 +273,35 @@ export function planUndo(
     }
   }
 
-  // Net difference, TRASH apart: it moves by thread, through trash/untrash, never by label.
-  const groups = new Map<string, UndoPlanStep>();
+  // TRASH moves by thread (trash/untrash) when every message of the thread that could move does,
+  // and by message otherwise, so a message the change did not move stays where it is.
   const untrash = new Set<string>();
   const trash = new Set<string>();
+  const out = new Map<string, { want: number; all: number }>();
+  const into = new Map<string, { want: number; all: number }>();
+  for (const [id, now] of current) {
+    const thread = threadOf.get(id) ?? "";
+    if (!thread) continue;
+    const inTrash = now.includes("TRASH");
+    const wants = sim.get(id)!.has("TRASH");
+    const tally = inTrash ? out : into;
+    const t = tally.get(thread) ?? { want: 0, all: 0 };
+    t.all++;
+    if (wants !== inTrash) t.want++;
+    tally.set(thread, t);
+  }
+  for (const [thread, t] of out) if (t.want > 0 && t.want === t.all) untrash.add(thread);
+  for (const [thread, t] of into) if (t.want > 0 && t.want === t.all) trash.add(thread);
+
+  const groups = new Map<string, UndoPlanStep>();
   for (const [id, now] of current) {
     const after = sim.get(id)!;
     const before = new Set(now);
-    const add = [...after].filter((l) => !before.has(l) && l !== "TRASH").sort();
-    const remove = [...before].filter((l) => !after.has(l) && l !== "TRASH").sort();
     const thread = threadOf.get(id) ?? "";
-    if (before.has("TRASH") && !after.has("TRASH") && thread) untrash.add(thread);
-    if (!before.has("TRASH") && after.has("TRASH") && thread) trash.add(thread);
+    const byThread = thread !== "" && (before.has("TRASH") ? untrash.has(thread) : trash.has(thread));
+    const keep = (l: string) => l !== "TRASH" || (!byThread && thread !== "");
+    const add = [...after].filter((l) => !before.has(l) && keep(l)).sort();
+    const remove = [...before].filter((l) => !after.has(l) && keep(l)).sort();
     if (add.length === 0 && remove.length === 0) continue;
     const key = JSON.stringify([add, remove]);
     let g = groups.get(key);

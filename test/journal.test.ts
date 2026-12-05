@@ -137,6 +137,13 @@ describe("planUndo", () => {
     expect(plan.steps).toEqual([{ add: ["INBOX"], remove: [], messageIds: ["m1"], threadIds: ["t1"] }]);
   });
 
+  it("moves TRASH by message when only part of the thread moves", () => {
+    const e = entry("2026-12-04T09:00:00Z", "untrash", [{ kind: "untrashed", threadId: "t1", messageIds: ["m1"] }]);
+    const plan = planUndo([e], map({ m1: [], m2: [] }), map({ m1: "t1", m2: "t1" }));
+    expect(plan).toMatchObject({ trash: [], untrash: [] });
+    expect(plan.steps).toEqual([{ add: ["TRASH"], remove: [], messageIds: ["m1"], threadIds: ["t1"] }]);
+  });
+
   it("reports messages it cannot read now and does not guess for them", () => {
     const e = entry("2026-12-04T09:00:00Z", "archive", [labels(["INBOX"], [], ["m1", "gone"], ["t1"])]);
     const plan = planUndo([e], map({ m1: [] }), map({ m1: "t1" }));

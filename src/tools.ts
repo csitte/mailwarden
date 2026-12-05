@@ -1084,7 +1084,7 @@ function registerUndoSince(registerTool: McpServer["registerTool"]): void {
         "`since` is a duration back from now (`90m`, `3h`, `2d`) or an ISO 8601 time. " +
         "WITHOUT `apply: true` NOTHING IS CHANGED: the answer lists the recorded changes (time, tool, labels, counts) and what reverting them would do. Show that to the user and call again with apply:true only after they agree. " +
         "Each change is reverted only where the message still shows it: a message whose labels were changed since, by hand or otherwise, is left alone and listed in `changedSince`. Several changes to one message are taken back newest first and applied as one. " +
-        "Changes made without a recorded inverse are named in `notRecorded` (more than 500 messages in one change, or a read that failed before it). A label created by a change stays in the mailbox. A whole thread trashed by a change comes back whole, also a message that was in the trash before. undo_since's own changes are not recorded. " +
+        "Changes made without a recorded inverse are named in `notRecorded` (more than 500 messages in one change, or a read that failed before it). A label created by a change stays in the mailbox. Trash is taken back per message: a message out of the trash comes back with the labels trashing took off (INBOX), and one that was in the trash before the change stays there. mailwarden's own draft mark is never set back by an undo; such a step is listed in `failed` and the rest goes on. undo_since's own changes are not recorded. " +
         "USE WHEN: the user wants mailwarden's changes from earlier undone — 'undo what you did this morning'. " +
         "DO NOT USE: right after a bulk_modify that returned `undo` (use undo_bulk_modify), or for changes made outside mailwarden — those are not in the journal. " +
         "SIDE EFFECTS: with apply:true, label changes and trash/untrash on the listed threads; reversible again by hand.",
@@ -1171,13 +1171,20 @@ function registerUndoSince(registerTool: McpServer["registerTool"]): void {
           }
         }
         for (const step of plan.steps) {
-          const res = await gmail.batchModifyMessages(
-            step.messageIds.map((id) => ({ id, threadId: threadOf.get(id) ?? "" })),
-            step.add,
-            step.remove,
-          );
-          submittedMessages += res.submittedMessages;
-          for (const f of res.failed) failed.push({ ids: f.messageIds, error: f.error });
+          // One step refused whole (the draft mark, a label that cannot be resolved) must not stop
+          // the rest: the untrash above has already run, and an undo half done is worse than one
+          // that names what it left.
+          try {
+            const res = await gmail.batchModifyMessages(
+              step.messageIds.map((id) => ({ id, threadId: threadOf.get(id) ?? "" })),
+              step.add,
+              step.remove,
+            );
+            submittedMessages += res.submittedMessages;
+            for (const f of res.failed) failed.push({ ids: f.messageIds, error: f.error });
+          } catch (err) {
+            failed.push({ ids: step.messageIds, error: (err as Error).message });
+          }
         }
         for (const t of plan.trash) {
           try {

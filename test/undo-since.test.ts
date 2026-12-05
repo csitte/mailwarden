@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -38,6 +38,8 @@ function mailbox(threads: Record<string, Record<string, string[]>>) {
     for (const id of ids) {
       const s = labels.get(id);
       if (!s) continue;
+      // As Gmail does (measured 5 Dec 2026): moving a message into the trash takes INBOX off.
+      if (add.includes("TRASH") && !s.has("TRASH")) s.delete("INBOX");
       add.forEach((l) => s.add(l));
       remove.forEach((l) => s.delete(l));
     }
@@ -69,6 +71,7 @@ function mailbox(threads: Record<string, Record<string, string[]>>) {
               { id: "INBOX", name: "INBOX", type: "system" },
               { id: "UNREAD", name: "UNREAD", type: "system" },
               { id: "Label_9", name: "Projects", type: "user" },
+              { id: "Label_M", name: "MCP/Composed", type: "user" },
             ],
           },
         }),
@@ -197,6 +200,63 @@ describe("journal on", () => {
     expect(box.labels("m1")).toEqual(["INBOX"]);
     // Out of the trash by the TRASH label: the last modify of t1 is the untrash.
     expect(box.calls.filter((c) => c === "threads.modify t1")).toHaveLength(2);
+  });
+
+  it("puts INBOX back on a message it takes out of the trash, which the trash took off", async () => {
+    const box = mailbox({ t1: { m1: ["INBOX", "UNREAD"] } });
+    (getAuth as any).mockResolvedValue(box.api);
+    const client = await connect();
+    await call(client, "trash", { threadId: "t1" });
+    expect(box.labels("m1")).toEqual(["TRASH", "UNREAD"]);
+    const done = await call(client, "undo_since", { since: "1h", apply: true });
+    expect(done.structuredContent).toMatchObject({ revert: { untrashThreads: 1, messages: 1 }, failed: [] });
+    expect(box.labels("m1")).toEqual(["INBOX", "UNREAD"]);
+  });
+
+  it("leaves a message that was in the trash before the trash where it was", async () => {
+    const box = mailbox({ t1: { m1: ["TRASH"], m2: ["INBOX"] } });
+    (getAuth as any).mockResolvedValue(box.api);
+    const client = await connect();
+    await call(client, "trash", { threadId: "t1" });
+    const done = await call(client, "undo_since", { since: "1h", apply: true });
+    expect(done.structuredContent).toMatchObject({ revert: { untrashThreads: 0, trashThreads: 0 }, failed: [] });
+    expect(box.labels("m1")).toEqual(["TRASH"]);
+    expect(box.labels("m2")).toEqual(["INBOX"]);
+  });
+
+  it("puts back in the trash only the messages an untrash took out", async () => {
+    const box = mailbox({ t1: { m1: ["TRASH"], m2: ["Label_9"] } });
+    (getAuth as any).mockResolvedValue(box.api);
+    const client = await connect();
+    await call(client, "untrash", { threadId: "t1" });
+    expect(box.labels("m1")).toEqual([]);
+    const done = await call(client, "undo_since", { since: "1h", apply: true });
+    expect(done.structuredContent).toMatchObject({ revert: { trashThreads: 0, messages: 1 }, failed: [] });
+    expect(box.labels("m1")).toEqual(["TRASH"]);
+    expect(box.labels("m2")).toEqual(["Label_9"]);
+  });
+
+  it("goes on past a step it may not take, and names it in failed", async () => {
+    // A bulk change took the draft mark off m1 and archived m2; the mark is never set back.
+    const box = mailbox({ t1: { m1: [] }, t2: { m2: [] } });
+    (getAuth as any).mockResolvedValue(box.api);
+    const file = path.join(dirs.current, "journal.jsonl");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        at: new Date().toISOString(),
+        tool: "bulk_modify",
+        ops: [
+          { kind: "labels", add: ["Label_M"], remove: [], messageIds: ["m1"], threadIds: ["t1"] },
+          { kind: "labels", add: ["INBOX"], remove: [], messageIds: ["m2"], threadIds: ["t2"] },
+        ],
+      }) + "\n",
+    );
+    const client = await connect();
+    const done = await call(client, "undo_since", { since: "1h", apply: true });
+    expect(done.isError).toBeFalsy();
+    expect(done.structuredContent.failed).toEqual([{ ids: ["m1"], error: expect.stringMatching(/draft/i) }]);
+    expect(box.labels("m2")).toEqual(["INBOX"]);
   });
 
   it("only looks at changes since the given time", async () => {

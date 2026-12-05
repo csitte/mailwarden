@@ -1837,7 +1837,7 @@ export class Gmail {
     await this.req(() =>
       this.api.users.threads.modify({ userId: "me", id: threadId, requestBody: { addLabelIds: ["TRASH"] } }),
     );
-    if (rec && before) this.recordTrash(rec, "trashed", threadId, before);
+    if (rec && before) await this.recordTrash(rec, "trashed", threadId, before);
   }
 
   async untrash(threadId: string): Promise<void> {
@@ -1846,26 +1846,43 @@ export class Gmail {
     await this.req(() =>
       this.api.users.threads.modify({ userId: "me", id: threadId, requestBody: { removeLabelIds: ["TRASH"] } }),
     );
-    if (rec && before) this.recordTrash(rec, "untrashed", threadId, before);
+    if (rec && before) await this.recordTrash(rec, "untrashed", threadId, before);
   }
 
-  /** A thread moved into or out of the trash, for the journal — only when it actually moved. */
-  private recordTrash(
+  /**
+   * A thread moved into or out of the trash, for the journal. Only the messages that actually
+   * moved are recorded — a message already in the trash before a trash stays there on undo — and
+   * the labels the move took along come after it as a label change: trashing takes INBOX off
+   * (measured), so the undo puts INBOX back once the message is out of the trash. The labels are
+   * read again after the write; if that read fails, the measured effect stands in for it.
+   */
+  private async recordTrash(
     rec: NonNullable<ReturnType<typeof recorder>>,
     kind: "trashed" | "untrashed",
     threadId: string,
     before: Map<string, string[]>,
-  ): void {
+  ): Promise<void> {
     if (before.size === 0) {
       rec.notRecorded.push(`thread ${threadId}: its labels could not be read before it was ${kind}`);
       return;
     }
-    const ids = [...before.keys()];
-    const moved =
-      kind === "trashed"
-        ? ids.some((id) => !before.get(id)!.includes("TRASH"))
-        : ids.some((id) => before.get(id)!.includes("TRASH"));
-    if (moved) rec.ops.push({ kind, threadId, messageIds: ids });
+    const moved = [...before.keys()].filter((id) => before.get(id)!.includes("TRASH") !== (kind === "trashed"));
+    if (moved.length === 0) return;
+    rec.ops.push({ kind, threadId, messageIds: moved });
+    const after = await this.readLabelsBack([threadId]);
+    const groups = new Map<string, { add: string[]; remove: string[]; messageIds: string[]; threadIds: string[] }>();
+    for (const id of moved) {
+      const was = before.get(id)!.filter((l) => l !== "TRASH");
+      const now = (after.get(id) ?? (kind === "trashed" ? was.filter((l) => l !== "INBOX") : was)).filter((l) => l !== "TRASH");
+      const lost = was.filter((l) => !now.includes(l)).sort();
+      const gained = now.filter((l) => !was.includes(l)).sort();
+      if (lost.length === 0 && gained.length === 0) continue;
+      const key = JSON.stringify([lost, gained]);
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { add: lost, remove: gained, messageIds: [], threadIds: [threadId] }));
+      g.messageIds.push(id);
+    }
+    for (const g of groups.values()) rec.ops.push({ kind: "labels", ...g });
   }
 
   /**
