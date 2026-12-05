@@ -42,6 +42,14 @@
  * Gmail deletes it after 30 days.
  *
  *   node scripts/probe-scopes.mjs --trash-label gmail.modify gmail.readonly+gmail.messages.modify+gmail.labels
+ *
+ * `--trash-compare` asks what the label route does to the other labels, against the real trash:
+ * the first set inserts two probe messages that look received (INBOX, UNREAD, STARRED, IMPORTANT,
+ * CATEGORY_UPDATES — so each shows in the inbox for the seconds the run takes), trashes and
+ * untrashes the first with `threads.trash`/`threads.untrash`; each later set adds and removes TRASH
+ * on the second with `threads.modify`. Both end in the trash.
+ *
+ *   node scripts/probe-scopes.mjs --trash-compare gmail.modify gmail.readonly+gmail.messages.modify+gmail.labels
  */
 import { promises as fs } from "node:fs";
 
@@ -49,7 +57,8 @@ const PREFIX = "https://www.googleapis.com/auth/";
 const DEFAULT_SETS = ["gmail.messages.modify", "gmail.modify.restricted", "gmail.modify"];
 const argv = process.argv.slice(2);
 const trashLabel = argv.includes("--trash-label");
-const named = argv.filter((a) => a !== "--trash-label");
+const trashCompare = argv.includes("--trash-compare");
+const named = argv.filter((a) => a !== "--trash-label" && a !== "--trash-compare");
 const sets = named.length ? named : DEFAULT_SETS;
 
 const { CRED_PATH, checkCredentials } = await import("../dist/auth.js");
@@ -119,7 +128,7 @@ async function call(auth, method, path, body) {
   return { status: res.status, text, json: () => JSON.parse(text) };
 }
 
-async function insertProbe(auth) {
+async function insertProbe(auth, labelIds = []) {
   const raw = Buffer.from(
     "From: mailwarden scope probe <probe@mailwarden.invalid>\r\n" +
       "To: probe@mailwarden.invalid\r\n" +
@@ -127,14 +136,24 @@ async function insertProbe(auth) {
       `Date: ${new Date().toUTCString()}\r\n\r\n` +
       "Inserted by scripts/probe-scopes.mjs --trash-label to test trashing by label. Never sent.\r\n",
   ).toString("base64url");
-  const res = await call(auth, "POST", "/messages?internalDateSource=receivedTime", { raw, labelIds: [] });
+  const res = await call(auth, "POST", "/messages?internalDateSource=receivedTime", { raw, labelIds });
   if (res.status !== 200) {
-    console.log(`  probe message NOT inserted (${res.status}) - the trash-label test needs gmail.modify as the first set`);
+    console.log(`  probe message NOT inserted (${res.status}) - the trash tests need gmail.modify as the first set`);
     return undefined;
   }
   const { id, threadId } = res.json();
-  console.log(`  probe message inserted: ${id} (no labels, not in the inbox)`);
+  console.log(`  probe message inserted: ${id} (labels: ${labelIds.join(",") || "none, not in the inbox"})`);
   return { id, threadId, auth };
+}
+
+/** The labels a received mail typically carries; what trashing keeps of them is the question. */
+const COMPARE_LABELS = ["INBOX", "UNREAD", "STARRED", "IMPORTANT", "CATEGORY_UPDATES"];
+/** --trash-compare: one probe for threads.trash, one for the TRASH label. */
+let viaLabel;
+
+async function step(auth, label, path, body, id) {
+  const res = await call(auth, "POST", path, body);
+  console.log(`    ${label.padEnd(24)} ${res.status}  labels after: ${await labelsOf(id)}`);
 }
 
 async function labelsOf(id) {
@@ -191,6 +210,23 @@ for (const scope of sets) {
     const reason = (text.match(/"message":\s*"([^"]{0,110})/) || [, ""])[1];
     console.log(`  ${label.padEnd(22)} ${verdict(label, method, res.status, text)}${reason ? `  | ${reason}` : ""}`);
   }
+  if (trashCompare) {
+    if (!probe) {
+      if (scope !== sets[0]) continue;
+      probe = await insertProbe(auth, COMPARE_LABELS);
+      viaLabel = probe && (await insertProbe(auth, COMPARE_LABELS));
+      if (!probe) continue;
+      console.log("  threads.trash and threads.untrash, on the first probe message:");
+      await step(auth, "threads.trash", `/threads/${probe.threadId}/trash`, undefined, probe.id);
+      await step(auth, "threads.untrash", `/threads/${probe.threadId}/untrash`, undefined, probe.id);
+      continue;
+    }
+    if (!viaLabel) continue;
+    console.log("  the TRASH label, on the second probe message:");
+    await step(auth, "threads.modify +TRASH", `/threads/${viaLabel.threadId}/modify`, { addLabelIds: ["TRASH"] }, viaLabel.id);
+    await step(auth, "threads.modify -TRASH", `/threads/${viaLabel.threadId}/modify`, { removeLabelIds: ["TRASH"] }, viaLabel.id);
+    continue;
+  }
   if (!trashLabel) continue;
   if (!probe) {
     if (scope === sets[0]) probe = await insertProbe(auth);
@@ -199,6 +235,10 @@ for (const scope of sets) {
   await trashByLabel(auth);
 }
 
+if (viaLabel) {
+  const res = await call(probe.auth, "POST", `/threads/${viaLabel.threadId}/trash`);
+  console.log(`\nsecond probe message ${viaLabel.id} moved to the trash (${res.status}); labels now: ${await labelsOf(viaLabel.id)}`);
+}
 if (probe) {
   const res = await call(probe.auth, "POST", `/messages/${probe.id}/trash`);
   console.log(`\nprobe message ${probe.id} moved to the trash (${res.status}); labels now: ${await labelsOf(probe.id)}`);
