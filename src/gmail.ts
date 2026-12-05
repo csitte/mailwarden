@@ -1824,17 +1824,27 @@ export class Gmail {
     return out;
   }
 
+  // Trash and untrash move the TRASH label with threads.modify rather than call threads.trash and
+  // threads.untrash: those two need gmail.modify, a scope Google also accepts for messages.send,
+  // while threads.modify is open to gmail.messages.modify, which cannot send. Measured 5 December
+  // 2026 (scripts/probe-scopes.mjs --trash-compare) on a received-looking message: both routes
+  // leave the same labels behind — INBOX removed, UNREAD, STARRED, IMPORTANT and the category
+  // kept — and both ways out leave INBOX off.
   async trash(threadId: string): Promise<void> {
     const rec = recorder();
     const before = rec ? await this.readLabelsBack([threadId]) : undefined;
-    await this.req(() => this.api.users.threads.trash({ userId: "me", id: threadId }));
+    await this.req(() =>
+      this.api.users.threads.modify({ userId: "me", id: threadId, requestBody: { addLabelIds: ["TRASH"] } }),
+    );
     if (rec && before) this.recordTrash(rec, "trashed", threadId, before);
   }
 
   async untrash(threadId: string): Promise<void> {
     const rec = recorder();
     const before = rec ? await this.readLabelsBack([threadId]) : undefined;
-    await this.req(() => this.api.users.threads.untrash({ userId: "me", id: threadId }));
+    await this.req(() =>
+      this.api.users.threads.modify({ userId: "me", id: threadId, requestBody: { removeLabelIds: ["TRASH"] } }),
+    );
     if (rec && before) this.recordTrash(rec, "untrashed", threadId, before);
   }
 

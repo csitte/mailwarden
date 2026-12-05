@@ -102,8 +102,6 @@ const USED = new Set([
   "GET /gmail/v1/users/me/threads",
   "GET /gmail/v1/users/me/threads/T",
   "POST /gmail/v1/users/me/threads/T/modify",
-  "POST /gmail/v1/users/me/threads/T/trash",
-  "POST /gmail/v1/users/me/threads/T/untrash",
   "GET /gmail/v1/users/me/messages",
   "POST /gmail/v1/users/me/messages/batchModify",
   "GET /gmail/v1/users/me/messages/M/attachments/A",

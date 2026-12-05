@@ -57,6 +57,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changed. The token stays in memory and is not revoked, since a revocation could end mailwarden's
   own grant.
 
+### Changed
+- **`trash` and `untrash` move the `TRASH` label instead of calling `threads.trash` and
+  `threads.untrash`.** Those two endpoints need `gmail.modify`; `threads.modify` does not. Measured
+  on 5 December 2026 with `scripts/probe-scopes.mjs --trash-compare` on a message carrying INBOX,
+  UNREAD, STARRED, IMPORTANT and a category: both routes leave the same labels (INBOX removed, the
+  rest kept), and both ways out leave INBOX off, so the tools behave as before. The egress
+  allowlist no longer lets `threads.trash` and `threads.untrash` through. The demo mailbox models
+  the label route the same way.
+
 ### Documentation
 - **README and SECURITY.md: why a dialog is not the floor.** Google's own server sends behind a
   confirmation dialog since 26 November 2026. A study published that month (Suncly, against mock

@@ -14,8 +14,6 @@ describe("checkEgress — what may leave", () => {
     ["GET", `${GMAIL}/threads?q=is%3Aunread&maxResults=25`],
     ["GET", `${GMAIL}/threads/t1?format=full`],
     ["POST", `${GMAIL}/threads/t1/modify`],
-    ["POST", `${GMAIL}/threads/t1/trash`],
-    ["POST", `${GMAIL}/threads/t1/untrash`],
     ["GET", `${GMAIL}/messages?q=label%3Ainbox`],
     ["POST", `${GMAIL}/messages/batchModify`],
     ["GET", `${GMAIL}/messages/m1/attachments/a1`],
@@ -47,6 +45,9 @@ describe("checkEgress — what may leave", () => {
     ["delegation", "POST", `${GMAIL}/settings/delegates`],
     ["IMAP", "PUT", `${GMAIL}/settings/imap`],
     ["vacation auto-reply", "PUT", `${GMAIL}/settings/vacation`],
+    // Trash and untrash move the TRASH label through modify: these two need gmail.modify.
+    ["the trash endpoint", "POST", `${GMAIL}/threads/t1/trash`],
+    ["the untrash endpoint", "POST", `${GMAIL}/threads/t1/untrash`],
   ])("refuses %s", (_what, method, url) => {
     expect(checkEgress(method, url)).toBeDefined();
   });
@@ -204,8 +205,6 @@ describe("guardEgress — in front of the real googleapis client", () => {
     await gmail.users.threads.list({ userId: "me", q: "is:unread" });
     await gmail.users.threads.get({ userId: "me", id: "t1" });
     await gmail.users.threads.modify({ userId: "me", id: "t1", requestBody: {} });
-    await gmail.users.threads.trash({ userId: "me", id: "t1" });
-    await gmail.users.threads.untrash({ userId: "me", id: "t1" });
     await gmail.users.messages.list({ userId: "me", q: "is:unread" });
     await gmail.users.messages.batchModify({ userId: "me", requestBody: { ids: ["m1"] } });
     await gmail.users.messages.attachments.get({ userId: "me", messageId: "m1", id: "a1" });
@@ -226,7 +225,7 @@ describe("guardEgress — in front of the real googleapis client", () => {
   it("lets every call mailwarden actually makes through, unchanged", async () => {
     const { gmail, calls } = guardedClient();
     await everyCallMailwardenMakes(gmail);
-    expect(calls).toHaveLength(17);
+    expect(calls).toHaveLength(15);
   });
 
   /**
@@ -237,10 +236,10 @@ describe("guardEgress — in front of the real googleapis client", () => {
    * that widens the guard rather than breaking it. Nothing fails when it happens, so
    * only a test looking for it will find it.
    *
-   * It counts rules reached rather than calls made, because the two totals differ on
-   * purpose: one rule spells `modify|trash|untrash` as a single expression, so there are
-   * fewer rules than endpoints. Comparing counts here would need that difference written
-   * down a third time, and a number kept in three places is a number that drifts.
+   * It counts rules reached rather than calls made. The two totals differed until trash and
+   * untrash moved onto modify (one rule spelled `modify|trash|untrash`); they match now, but
+   * a rule that covers two endpoints may come back, and a number kept in three places is a
+   * number that drifts.
    */
   it("keeps no allowlist entry that no call reaches", async () => {
     const { gmail, calls } = guardedClient();

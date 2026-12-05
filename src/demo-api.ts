@@ -457,24 +457,13 @@ export class DemoMailbox {
           const add = p.requestBody?.addLabelIds ?? [];
           const remove = p.requestBody?.removeLabelIds ?? [];
           this.assertLabels([...add, ...remove]);
-          for (const m of messages) this.relabel(m, add, remove);
+          // As Gmail does (measured 2026-12-05; the comment on Gmail.trash in gmail.ts): adding
+          // TRASH drops INBOX like threads.trash; taking it off does not put INBOX back.
+          for (const m of messages) {
+            if (add.includes("TRASH") && !m.labelIds.includes("TRASH")) this.relabel(m, add, [...remove, "INBOX"]);
+            else this.relabel(m, add, remove);
+          }
           return ok({ id: p.id, messages: messages.map((m) => this.apiMessage(m, "minimal")) });
-        },
-        trash: (p: gmail_v1.Params$Resource$Users$Threads$Trash) => {
-          for (const m of this.threadMessages(p.id!)) {
-            if (m.labelIds.includes("TRASH")) continue;
-            this.relabel(m, ["TRASH"], ["INBOX"]);
-          }
-          return ok({ id: p.id });
-        },
-        // As Gmail does (measured 2026-11-25 on a live thread): trash drops INBOX, untrash takes
-        // TRASH off and does not put INBOX back.
-        untrash: (p: gmail_v1.Params$Resource$Users$Threads$Untrash) => {
-          for (const m of this.threadMessages(p.id!)) {
-            if (!m.labelIds.includes("TRASH")) continue;
-            this.relabel(m, [], ["TRASH"]);
-          }
-          return ok({ id: p.id });
         },
       },
       messages: {

@@ -103,6 +103,11 @@ export const ALLOWED = [
     why: "Conditional on the measurement, and it states the present correctly by implication: today the promise holds at the tool surface only, because gmail.modify can send. Once a scope is measured and adopted, this sentence moves into README/SECURITY with the measurement cited, and goes through this list again.",
   },
   {
+    file: "src/gmail.ts",
+    excerpt: "while threads.modify is open to gmail.messages.modify, which cannot send",
+    why: "Measured, not assumed: scripts/probe-scopes.mjs on 5 December 2026 got 403 insufficient scope for messages.send and drafts.send with gmail.messages.modify alone and with gmail.readonly+gmail.messages.modify+gmail.labels, against 400 Recipient address required for the gmail.modify control in the same run. The same comment says gmail.modify can send.",
+  },
+  {
     file: "README.md",
     excerpt: "an account can be authorized read-only, so that its token cannot send either",
     why: "About a THIRD PARTY (aaronsb, v4.3.0): a read-only account is authorized with gmail.readonly, the one Gmail scope Google itself refuses for messages.send — the same reason our own read tier is the only tier whose no-send property Google enforces. Checked at aaronsb's source on 24 Nov 2026: SERVICE_SCOPE_MAP_READONLY in src/accounts/oauth.ts:73 (b0aecf1d) requests gmail.readonly alone for gmail. It would be wrong for any account holding gmail.modify; keep 'read-only' in the sentence.",

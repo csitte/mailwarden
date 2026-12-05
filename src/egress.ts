@@ -86,8 +86,10 @@ const ALLOWED: Rule[] = [
   { method: "GET", path: new RegExp(`^${U}/threads/[^/]+$`), what: "get thread" },
   {
     method: "POST",
-    path: new RegExp(`^${U}/threads/[^/]+/(modify|trash|untrash)$`),
-    what: "modify/trash/untrash a thread",
+    // Trash and untrash go through modify too (the TRASH label), so threads.trash and
+    // threads.untrash are not called and not allowed.
+    path: new RegExp(`^${U}/threads/[^/]+/modify$`),
+    what: "modify a thread's labels (also trash/untrash, by the TRASH label)",
   },
   { method: "GET", path: new RegExp(`^${U}/messages$`), what: "list messages" },
   {

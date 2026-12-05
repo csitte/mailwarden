@@ -1941,8 +1941,7 @@ describe("Gmail.trash / untrash / deleteLabel — API pass-through", () => {
     const api: any = {
       users: {
         threads: {
-          trash: async (req: any) => (calls.trash = req),
-          untrash: async (req: any) => (calls.untrash = req),
+          modify: async (req: any) => (calls[req.requestBody.addLabelIds ? "trash" : "untrash"] = req),
         },
         labels: {
           delete: async (req: any) => (calls.delete = req),
@@ -1953,8 +1952,9 @@ describe("Gmail.trash / untrash / deleteLabel — API pass-through", () => {
     await gmail.trash("th-1");
     await gmail.untrash("th-2");
     await gmail.deleteLabel("Label_3");
-    expect(calls.trash).toMatchObject({ userId: "me", id: "th-1" });
-    expect(calls.untrash).toMatchObject({ userId: "me", id: "th-2" });
+    // By the TRASH label, not threads.trash/untrash: those need gmail.modify, which can send.
+    expect(calls.trash).toEqual({ userId: "me", id: "th-1", requestBody: { addLabelIds: ["TRASH"] } });
+    expect(calls.untrash).toEqual({ userId: "me", id: "th-2", requestBody: { removeLabelIds: ["TRASH"] } });
     expect(calls.delete).toMatchObject({ userId: "me", id: "Label_3" });
   });
 });

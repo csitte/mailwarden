@@ -54,16 +54,6 @@ function mailbox(threads: Record<string, Record<string, string[]>>) {
           change(inThread(id), requestBody.addLabelIds, requestBody.removeLabelIds);
           return { data: {} };
         },
-        trash: async ({ id }: { id: string }) => {
-          calls.push(`threads.trash ${id}`);
-          change(inThread(id), ["TRASH"]);
-          return { data: {} };
-        },
-        untrash: async ({ id }: { id: string }) => {
-          calls.push(`threads.untrash ${id}`);
-          change(inThread(id), [], ["TRASH"]);
-          return { data: {} };
-        },
       },
       messages: {
         batchModify: async ({ requestBody }: { requestBody: { ids: string[]; addLabelIds: string[]; removeLabelIds: string[] } }) => {
@@ -205,7 +195,8 @@ describe("journal on", () => {
     const done = await call(client, "undo_since", { since: "1h", apply: true });
     expect(done.structuredContent).toMatchObject({ revert: { untrashThreads: 1 }, failed: [] });
     expect(box.labels("m1")).toEqual(["INBOX"]);
-    expect(box.calls).toContain("threads.untrash t1");
+    // Out of the trash by the TRASH label: the last modify of t1 is the untrash.
+    expect(box.calls.filter((c) => c === "threads.modify t1")).toHaveLength(2);
   });
 
   it("only looks at changes since the given time", async () => {
