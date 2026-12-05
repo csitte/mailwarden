@@ -128,9 +128,10 @@ describe("authScopesForTiers", () => {
   });
 
   it("adds settings.basic only for the filters tier, over a readable base", () => {
-    expect(authScopesForTiers(tiers("read", "filters"))).toEqual([GMAIL_READONLY, GMAIL_SETTINGS_BASIC]);
+    // create_filter creates labels and, with applyToExisting, labels existing mail: the manage set.
+    expect(authScopesForTiers(tiers("read", "filters"))).toEqual([GMAIL_READONLY, GMAIL_MESSAGES_MODIFY, GMAIL_LABELS, GMAIL_SETTINGS_BASIC]);
     // filters-only still keeps a base read scope so the post-consent smoke test works
-    expect(authScopesForTiers(tiers("filters"))).toEqual([GMAIL_READONLY, GMAIL_SETTINGS_BASIC]);
+    expect(authScopesForTiers(tiers("filters"))).toEqual([GMAIL_READONLY, GMAIL_MESSAGES_MODIFY, GMAIL_LABELS, GMAIL_SETTINGS_BASIC]);
   });
 });
 

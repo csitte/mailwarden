@@ -73,7 +73,7 @@ mailbox content).
   leaves open is threat 10, and threat 11 for files attached from the disk.
 - **Scope-level guarantee — in every tier but `drafts` (since 0.36.0).** A `read` deployment
   requests only `gmail.readonly`; `manage` requests `gmail.readonly`, `gmail.messages.modify` and
-  `gmail.labels`, and `filters` adds `gmail.settings.basic`. Google refuses each of these sets on
+  `gmail.labels`, and `filters` asks for the same three plus `gmail.settings.basic`. Google refuses each of these sets on
   `messages.send` and `drafts.send` with 403 insufficient scope — measured 5 December 2026 with `scripts/probe-scopes.mjs`, which
   calls each method with an input that cannot take effect, so the status separates "this scope may
   call it" from "it may not" without sending anything; `gmail.modify` in the same run reached

@@ -671,7 +671,7 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
   (save and revise drafts, never send). Default is `read,manage,filters`; `drafts` is on only when
   named. E.g. `read,manage` gives a full triage surface without filter management. The **OAuth scopes
   requested at `--auth` are derived from the enabled tiers** — a `read` deployment asks only for
-  `gmail.readonly`, `manage` adds `gmail.messages.modify` and `gmail.labels`, only `drafts` asks for
+  `gmail.readonly`, `manage` and `filters` add `gmail.messages.modify` and `gmail.labels`, only `drafts` asks for
   `gmail.modify`, and `gmail.settings.basic` is requested only when the `filters` tier is on. And the
   filter tools are **hidden automatically** when the stored token doesn't carry `gmail.settings.basic`
   (e.g. a token authorized before you enabled the tier) — re-run `--auth` to grant it. Older tokens

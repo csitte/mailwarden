@@ -59,8 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **The `manage` tier asks for a token Google refuses to send with.** Instead of `gmail.modify` it
-  requests `gmail.readonly`, `gmail.messages.modify` and `gmail.labels` (the default, with
-  `filters`, adds `gmail.settings.basic` as before). Measured on 5 December 2026 with
+  requests `gmail.readonly`, `gmail.messages.modify` and `gmail.labels` (`filters` adds
+  `gmail.settings.basic` as before, and now asks for the same three also without `manage`:
+  `create_filter` creates labels and, with `applyToExisting`, labels existing mail, which a
+  filters-only grant of `gmail.readonly` + `gmail.settings.basic` could not do). Measured on 5 December 2026 with
   `scripts/probe-scopes.mjs`: `gmail.messages.modify` reaches `messages.modify`, `threads.modify`
   and `messages.batchModify` and nothing else, and Google answers `messages.send` and `drafts.send`
   with 403 for that set, with and without `gmail.settings.basic`, while `gmail.modify` in the same

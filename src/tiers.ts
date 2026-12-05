@@ -72,11 +72,13 @@ export function draftsEnabled(env: NodeJS.ProcessEnv): boolean {
  * what the deployment will use:
  *   - `drafts` → `gmail.modify` (Google accepts it for `drafts.create`, measured 29 Oct 2026; it
  *     is also accepted on `messages.send`, so with this tier the token can send);
- *   - `manage` without `drafts` → `gmail.readonly` + `gmail.messages.modify` + `gmail.labels`:
- *     everything the tier calls, and Google refuses `messages.send` and `drafts.send` for the
- *     combination (measured 5 Dec 2026), so the token itself cannot send;
- *   - otherwise `gmail.readonly` as the base (also keeps the post-consent getProfile smoke test
- *     working for a filters-only grant);
+ *   - `manage` or `filters` without `drafts` → `gmail.readonly` + `gmail.messages.modify` +
+ *     `gmail.labels`: everything the tiers call, and Google refuses `messages.send` and
+ *     `drafts.send` for the combination (measured 5 Dec 2026), so the token itself cannot send.
+ *     `filters` needs it too: create_filter creates an unknown label (labels.create) and, with
+ *     applyToExisting, labels existing mail (batchModify); until 0.36.0 a filters-only grant
+ *     lacked both;
+ *   - otherwise (`read` alone) `gmail.readonly`;
  *   - `filters` → adds `gmail.settings.basic`.
  * The default (read, manage, filters) is `[gmail.readonly, gmail.messages.modify, gmail.labels,
  * gmail.settings.basic]`; until 0.36.0 it was `[gmail.modify, gmail.settings.basic]`.
@@ -84,7 +86,7 @@ export function draftsEnabled(env: NodeJS.ProcessEnv): boolean {
 export function authScopesForTiers(tiers: Set<ToolTier>): string[] {
   const scopes = tiers.has("drafts")
     ? [GMAIL_MODIFY]
-    : tiers.has("manage")
+    : tiers.has("manage") || tiers.has("filters")
       ? [GMAIL_READONLY, GMAIL_MESSAGES_MODIFY, GMAIL_LABELS]
       : [GMAIL_READONLY];
   if (tiers.has("filters")) scopes.push(GMAIL_SETTINGS_BASIC);
