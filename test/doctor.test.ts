@@ -116,6 +116,19 @@ describe("buildReport", () => {
     expect(reportExitCode(r)).toBe(0);
   });
 
+  it("names a sending scope the token carries that mailwarden never asks for", () => {
+    const required = authScopesForTiers(tiers("read", "manage"));
+    const r = buildReport(
+      inputs({
+        grantedScopes: { known: true, scopes: [...required, "https://www.googleapis.com/auth/gmail.send"] },
+        requiredScopes: required,
+        enabledTiers: tiers("read", "manage"),
+      }),
+    );
+    expect(check(r, "Scopes")).toMatchObject({ status: "warn" });
+    expect(check(r, "Scopes").detail).toContain("carries gmail.send, which Google also accepts for sending mail");
+  });
+
   it("stays ok for gmail.modify when the drafts tier needs it", () => {
     const r = buildReport(
       inputs({

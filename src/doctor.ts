@@ -29,7 +29,7 @@ import type { Protection } from "./keystore.js";
 type KeyState = Awaited<ReturnType<typeof keystoreKeyState>>;
 import { helpFooter } from "./cli.js";
 import { Gmail } from "./gmail.js";
-import { authScopesForTiers, grantCanSend, missingScopes, resolveEnabledTiers, scopeShort, type ToolTier } from "./tiers.js";
+import { authScopesForTiers, grantCanSend, missingScopes, resolveEnabledTiers, scopeShort, sendingScopes, type ToolTier } from "./tiers.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 export interface DoctorCheck {
@@ -200,7 +200,7 @@ export function buildReport(i: DoctorInputs): DoctorCheck[] {
             name: "Scopes",
             status: "warn",
             detail:
-              `Granted scopes cover the enabled tiers (${tiers}), but the token carries gmail.modify, which Google also accepts for sending mail; ` +
+              `Granted scopes cover the enabled tiers (${tiers}), but the token carries ${sendingScopes(i.grantedScopes.scopes).map(SCOPE_SHORT).join(", ")}, which Google also accepts for sending mail; ` +
               `the tiers need only ${i.requiredScopes.map(SCOPE_SHORT).join(", ")}, which cannot send. ` +
               `Re-run \`${authCmd}\` for a token without it.`,
           }

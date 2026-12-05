@@ -116,6 +116,14 @@ describe("authScopesForTiers", () => {
     expect(grantCanSend(authScopesForTiers(tiers("read", "manage", "drafts")))).toBe(true);
   });
 
+  it("knows every scope Google accepts for sending, not only the one mailwarden asks for", () => {
+    for (const s of ["gmail.modify", "gmail.send", "gmail.compose"]) {
+      expect(grantCanSend([GMAIL_READONLY, `https://www.googleapis.com/auth/${s}`])).toBe(true);
+    }
+    expect(grantCanSend(["https://mail.google.com/"])).toBe(true);
+    expect(grantCanSend([GMAIL_READONLY, GMAIL_MESSAGES_MODIFY, GMAIL_LABELS, GMAIL_SETTINGS_BASIC])).toBe(false);
+  });
+
   it("lets a gmail.modify token from before 0.36.0 cover the manage tier", () => {
     expect(missingScopes([GMAIL_MODIFY], authScopesForTiers(tiers("read", "manage")))).toEqual([]);
     expect(missingScopes([GMAIL_READONLY, GMAIL_LABELS], authScopesForTiers(tiers("manage")))).toEqual([GMAIL_MESSAGES_MODIFY]);

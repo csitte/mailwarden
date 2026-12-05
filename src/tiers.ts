@@ -93,9 +93,25 @@ export function authScopesForTiers(tiers: Set<ToolTier>): string[] {
   return scopes;
 }
 
+/**
+ * Scopes Google accepts on `messages.send`. mailwarden asks only for `gmail.modify` of these (with
+ * the drafts tier); the others matter for a token that came from somewhere else.
+ */
+const SEND_SCOPES = [
+  GMAIL_MODIFY,
+  "https://www.googleapis.com/auth/gmail.send",
+  "https://www.googleapis.com/auth/gmail.compose",
+  "https://mail.google.com/",
+];
+
+/** The scopes in a grant that Google accepts for sending mail. */
+export function sendingScopes(granted: string[]): string[] {
+  return granted.filter((s) => SEND_SCOPES.includes(s));
+}
+
 /** Whether a grant includes a scope Google accepts on `messages.send`. */
 export function grantCanSend(granted: string[]): boolean {
-  return granted.includes(GMAIL_MODIFY);
+  return sendingScopes(granted).length > 0;
 }
 
 /**
