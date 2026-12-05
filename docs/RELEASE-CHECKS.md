@@ -44,9 +44,14 @@ Runde 3 verweist darauf.
    **Achtung, hier stand bis 13.08.2026 etwas Falsches:** „die angeforderten Scopes *können*
    nicht senden" gilt **nur für den `read`-Tier** (`gmail.readonly`). `gmail.modify` ist bei
    Google ein zulässiger Scope für `messages.send`/`drafts.send` — live bestätigt, beide
-   Endpunkte antworten mit einem Payload-Fehler statt mit 403. In `manage`/`filters` trägt
-   also die **Tool-Oberfläche** die Zusage, nicht Google. Einen send-freien Write-Scope gibt
-   es für eine Installed App nicht.
+   Endpunkte antworten mit einem Payload-Fehler statt mit 403. **Seit 0.36.0 (gemessen
+   05.12.2026, `scripts/probe-scopes.mjs`)** hält `manage` statt `gmail.modify` die Scopes
+   `gmail.readonly` + `gmail.messages.modify` + `gmail.labels`, und Google lehnt `messages.send`
+   und `drafts.send` dafür mit 403 ab, auch zusammen mit `gmail.settings.basic`. Die Zusage ist
+   damit in jedem Tier außer `drafts` von Google erzwungen. Im `drafts`-Tier (`gmail.modify`) und
+   bei einem Token von vor 0.36.0 trägt weiter die **Tool-Oberfläche** sie, nicht Google.
+   `gmail.messages.modify` steht nicht in Googles veröffentlichter Scope-Liste; die Messung ist
+   so alt wie ihr Datum.
 2. **Kein Hard-Delete.** Nur `trash`/`untrash`.
 3. **Das Konto ist kein Tool-Parameter.** Ein Prozess bedient genau ein Konto, fixiert vor
    der Tool-Registrierung.

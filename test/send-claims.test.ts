@@ -160,10 +160,12 @@ describe("send-claims: this repository", () => {
         ? ""
         : "New sentence(s) tying the no-send promise to an OAuth scope:\n" +
             report +
-            "\n\nGoogle enforces no-send ONLY for gmail.readonly — it accepts gmail.modify on " +
-            "messages.send. If the sentence claims the scopes cannot send, it is wrong: ground it " +
-            "in the tool surface and the egress guard instead. If it is fine, add it to ALLOWED in " +
-            "scripts/lib/send-claims.mjs with a reason.",
+            "\n\nGoogle refuses to send for gmail.readonly and, since 0.36.0, for the manage set " +
+            "(gmail.readonly + gmail.messages.modify + gmail.labels, measured 5 Dec 2026) — but it " +
+            "accepts gmail.modify on messages.send, which the drafts tier and tokens from before " +
+            "0.36.0 hold. If the sentence claims the scopes cannot send without saying which tier, it " +
+            "is wrong: name the tier, or ground it in the tool surface and the egress guard. If it is " +
+            "fine, add it to ALLOWED in scripts/lib/send-claims.mjs with a reason.",
     ).toEqual([]);
   });
 

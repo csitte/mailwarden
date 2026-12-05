@@ -8,7 +8,10 @@ import {
   draftsEnabled,
   GMAIL_READONLY,
   GMAIL_MODIFY,
+  GMAIL_MESSAGES_MODIFY,
+  GMAIL_LABELS,
   GMAIL_SETTINGS_BASIC,
+  grantCanSend,
   type ToolTier,
 } from "../src/tiers.js";
 
@@ -87,20 +90,35 @@ describe("serverInstructions — what a tool-search client reads before it ever 
 });
 
 describe("authScopesForTiers", () => {
-  it("requests modify+settings.basic for the default (all tiers) — unchanged from before", () => {
+  it("requests a set that cannot send for the default (read, manage, filters) — gmail.modify until 0.36.0", () => {
     expect(authScopesForTiers(tiers("read", "manage", "filters"))).toEqual([
-      GMAIL_MODIFY,
+      GMAIL_READONLY,
+      GMAIL_MESSAGES_MODIFY,
+      GMAIL_LABELS,
       GMAIL_SETTINGS_BASIC,
     ]);
+    expect(grantCanSend(authScopesForTiers(tiers("read", "manage", "filters")))).toBe(false);
   });
 
   it("drops to read-only for a read-only surface", () => {
     expect(authScopesForTiers(tiers("read"))).toEqual([GMAIL_READONLY]);
   });
 
-  it("uses modify (not readonly) whenever manage is enabled", () => {
-    expect(authScopesForTiers(tiers("read", "manage"))).toEqual([GMAIL_MODIFY]);
-    expect(authScopesForTiers(tiers("manage"))).toEqual([GMAIL_MODIFY]);
+  it("uses readonly + messages.modify + labels for manage, never gmail.modify", () => {
+    expect(authScopesForTiers(tiers("read", "manage"))).toEqual([GMAIL_READONLY, GMAIL_MESSAGES_MODIFY, GMAIL_LABELS]);
+    expect(authScopesForTiers(tiers("manage"))).toEqual([GMAIL_READONLY, GMAIL_MESSAGES_MODIFY, GMAIL_LABELS]);
+  });
+
+  it("only the drafts tier asks for a scope that can send", () => {
+    for (const t of [["read"], ["manage"], ["filters"], ["read", "manage", "filters"]] as const) {
+      expect(grantCanSend(authScopesForTiers(tiers(...t)))).toBe(false);
+    }
+    expect(grantCanSend(authScopesForTiers(tiers("read", "manage", "drafts")))).toBe(true);
+  });
+
+  it("lets a gmail.modify token from before 0.36.0 cover the manage tier", () => {
+    expect(missingScopes([GMAIL_MODIFY], authScopesForTiers(tiers("read", "manage")))).toEqual([]);
+    expect(missingScopes([GMAIL_READONLY, GMAIL_LABELS], authScopesForTiers(tiers("manage")))).toEqual([GMAIL_MESSAGES_MODIFY]);
   });
 
   it("needs modify for the drafts tier, also without manage — read+drafts loses gmail.readonly", () => {

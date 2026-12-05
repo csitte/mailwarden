@@ -1226,8 +1226,8 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
   // One per server instance: a bulk_modify dry run holds its match set here until the write that
   // names its token, or until the token expires (see preview.ts).
   const previews = new PreviewStore();
-  // Unlike the filters tier, manage is NOT scope-gated: gmail.modify is the default
-  // grant so almost every token has it, and hasModifyScope() is `undefined` (unknown)
+  // Unlike the filters tier, manage is NOT scope-gated: gmail.messages.modify (or, before
+  // 0.36.0, gmail.modify) is in the default grant so almost every token has it, and hasModifyScope() is `undefined` (unknown)
   // for the common passphrase-encrypted/old-token case — gating here would either do nothing or
   // hide tools from users who can actually write. A genuine mismatch (broader runtime
   // MAILWARDEN_TOOLS than the token was authorized for) fails gracefully at call time

@@ -29,7 +29,7 @@ import type { Protection } from "./keystore.js";
 type KeyState = Awaited<ReturnType<typeof keystoreKeyState>>;
 import { helpFooter } from "./cli.js";
 import { Gmail } from "./gmail.js";
-import { authScopesForTiers, missingScopes, resolveEnabledTiers, scopeShort, type ToolTier } from "./tiers.js";
+import { authScopesForTiers, grantCanSend, missingScopes, resolveEnabledTiers, scopeShort, type ToolTier } from "./tiers.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 export interface DoctorCheck {
@@ -190,8 +190,21 @@ export function buildReport(i: DoctorInputs): DoctorCheck[] {
     // Capability containment, not string equality: gmail.modify covers gmail.readonly, so a
     // full-surface token must not be reported as broken for a read-only deployment.
     const missing = missingScopes(i.grantedScopes.scopes, i.requiredScopes);
+    // A token from before 0.36.0 carries gmail.modify, which covers the manage tier and which
+    // Google also accepts on messages.send. Without the drafts tier nothing needs it: say so,
+    // because a fresh --auth gives a token that cannot send.
+    const broader = grantCanSend(i.grantedScopes.scopes) && !grantCanSend(i.requiredScopes);
     checks.push(
-      missing.length === 0
+      missing.length === 0 && broader
+        ? {
+            name: "Scopes",
+            status: "warn",
+            detail:
+              `Granted scopes cover the enabled tiers (${tiers}), but the token carries gmail.modify, which Google also accepts for sending mail; ` +
+              `the tiers need only ${i.requiredScopes.map(SCOPE_SHORT).join(", ")}, which cannot send. ` +
+              `Re-run \`${authCmd}\` for a token without it.`,
+          }
+        : missing.length === 0
         ? {
             name: "Scopes",
             status: "ok",

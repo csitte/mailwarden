@@ -58,6 +58,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own grant.
 
 ### Changed
+- **The `manage` tier asks for a token Google refuses to send with.** Instead of `gmail.modify` it
+  requests `gmail.readonly`, `gmail.messages.modify` and `gmail.labels` (the default, with
+  `filters`, adds `gmail.settings.basic` as before). Measured on 5 December 2026 with
+  `scripts/probe-scopes.mjs`: `gmail.messages.modify` reaches `messages.modify`, `threads.modify`
+  and `messages.batchModify` and nothing else, and Google answers `messages.send` and `drafts.send`
+  with 403 for that set, with and without `gmail.settings.basic`, while `gmail.modify` in the same
+  run got past the scope check. So the no-send promise now holds at the token in every tier but
+  `drafts`, which still needs `gmail.modify`. `gmail.messages.modify` is not on Google's published
+  scope list (Google's own Gmail MCP tool reference names it); `gmail.modify.restricted`, the other
+  candidate, is refused at consent. A token authorized before this version keeps working, since
+  `gmail.modify` covers the new set; `--check` now warns that it can send, and `mailwarden --auth`
+  replaces it. Decided by Chris on 5 December 2026.
 - **`trash` and `untrash` move the `TRASH` label instead of calling `threads.trash` and
   `threads.untrash`.** Those two endpoints need `gmail.modify`; `threads.modify` does not. Measured
   on 5 December 2026 with `scripts/probe-scopes.mjs --trash-compare` on a message carrying INBOX,

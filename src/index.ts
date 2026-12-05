@@ -218,7 +218,7 @@ async function main(): Promise<void> {
   if (mode === "sweep") {
     if (hasModifyScope() === false) {
       console.error(
-        "mailwarden: the stored token is read-only (no gmail.modify) — snooze sweeping writes labels. " +
+        "mailwarden: the stored token is read-only (no gmail.messages.modify) — snooze sweeping writes labels. " +
           "Re-run `mailwarden --auth` with the manage tier enabled (MAILWARDEN_TOOLS includes 'manage', the default).",
       );
     }
@@ -243,7 +243,7 @@ async function main(): Promise<void> {
   if (process.env.MAILWARDEN_AUTO_SWEEP === "1") {
     if (hasModifyScope() === false) {
       console.error(
-        "mailwarden: MAILWARDEN_AUTO_SWEEP is on but the stored token is read-only (no gmail.modify) — " +
+        "mailwarden: MAILWARDEN_AUTO_SWEEP is on but the stored token is read-only (no gmail.messages.modify) — " +
           "the hourly snooze sweep will fail. Re-run `mailwarden --auth` with the manage tier enabled.",
       );
     }

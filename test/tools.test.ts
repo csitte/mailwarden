@@ -396,7 +396,7 @@ describe("tool results — structured content + fenced text", () => {
     expect(res.isError).toBe(true);
     const error = errorBody(res);
     expect(error.code).toBe("insufficient_scope");
-    expect(error.message).toContain("gmail.modify");
+    expect(error.message).toContain("gmail.messages.modify");
     // The half the generic message could not have: what the grant actually is.
     expect(error.message).toContain("It currently grants gmail.readonly");
   });

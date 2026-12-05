@@ -67,11 +67,10 @@ recorded per version in [`CHANGELOG.md`](../CHANGELOG.md) — this file only kee
 
 From the comparison of 4 December 2026:
 
-1. **A write scope that cannot send, if Google has one.** Google's Gmail MCP reference names scopes
-   its scope list does not — `gmail.messages.modify`, `gmail.modify.restricted` among them. If one
-   relabels and trashes but cannot call `messages.send`, the `manage` tier asks for it instead of
-   `gmail.modify`, and the no-send promise holds at the token as well as at the tool surface.
-   `scripts/probe-scopes.mjs` measures it; the measurement needs one browser consent per scope.
+1. ~~**A write scope that cannot send.**~~ Built 5 December 2026, unreleased: measured with
+   `scripts/probe-scopes.mjs`, `manage` now asks for `gmail.readonly`, `gmail.messages.modify` and
+   `gmail.labels`, which Google refuses on `messages.send` (decision Chris). `gmail.modify.restricted`
+   is refused at consent.
 2. ~~**Text from PDF attachments** in `read_attachment`.~~ Built 4 December 2026, unreleased: the
    text layer, parsed in a worker thread with memory, growth and time limits (`unpdf`, exact pin).
 3. ~~**An undo that outlives the conversation**~~ Built 4 December 2026, unreleased, opt-in
@@ -108,9 +107,9 @@ in the OS keystore, as `agentcomms` and `gmail-tidy-mcp` do it; it shipped in 0.
 
 - **Sending mail** (send, and forward or reply as an action that sends). Deliberate: a triage server
   that cannot send gives prompt-injected mail no exfiltration path. This will not change. Writing a
-  *draft* that a person then sends is an opt-in tier (see Shipped from the Next list); it is not sending. Note the exact claim: Google
-  enforces it only in the `read` tier (`gmail.readonly`); in `manage`/`filters` the guarantee is
-  the tool surface, since `gmail.modify` would permit `messages.send` — see
+  *draft* that a person then sends is an opt-in tier (see Shipped from the Next list); it is not sending. Note the exact claim: since
+  0.36.0 Google enforces it in every tier but `drafts`; with `drafts` the guarantee is the tool
+  surface, since that tier's `gmail.modify` would permit `messages.send` — see
   [`SECURITY.md`](../SECURITY.md).
 - **Permanent delete.** Trash/untrash only.
 - **Mailbox syncing/caching of any kind** — every call stays live against the Gmail API.

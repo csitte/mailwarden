@@ -16,6 +16,16 @@ export const DEFAULT_TIERS: readonly ToolTier[] = ["read", "manage", "filters"];
 
 export const GMAIL_READONLY = "https://www.googleapis.com/auth/gmail.readonly";
 export const GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify";
+/**
+ * Label changes on messages and threads, nothing else: no reading, no trash endpoint, no send.
+ * Not on Google's published scope list; Google's own Gmail MCP tool reference names it. Measured
+ * 5 December 2026 (scripts/probe-scopes.mjs): it reaches messages.modify, threads.modify and
+ * messages.batchModify, including adding and removing TRASH, and gets 403 on messages.send and
+ * drafts.send, alone and together with gmail.readonly and gmail.labels.
+ */
+export const GMAIL_MESSAGES_MODIFY = "https://www.googleapis.com/auth/gmail.messages.modify";
+/** Create, recolour and delete labels (documented; no access to messages). */
+export const GMAIL_LABELS = "https://www.googleapis.com/auth/gmail.labels";
 export const GMAIL_SETTINGS_BASIC = "https://www.googleapis.com/auth/gmail.settings.basic";
 
 /**
@@ -60,16 +70,30 @@ export function draftsEnabled(env: NodeJS.ProcessEnv): boolean {
 /**
  * The minimal OAuth scope set covering the enabled tiers, so `--auth` requests only
  * what the deployment will use:
- *   - `manage` or `drafts` → `gmail.modify` (read+write; Google accepts it for `drafts.create`,
- *     measured 29 Oct 2026); otherwise `gmail.readonly` as the base
- *     (also keeps the post-consent getProfile smoke test working for a filters-only grant);
- *   - `filters` → adds `gmail.settings.basic` (no send capability).
- * The default (all tiers) is `[gmail.modify, gmail.settings.basic]` — unchanged from before.
+ *   - `drafts` → `gmail.modify` (Google accepts it for `drafts.create`, measured 29 Oct 2026; it
+ *     is also accepted on `messages.send`, so with this tier the token can send);
+ *   - `manage` without `drafts` → `gmail.readonly` + `gmail.messages.modify` + `gmail.labels`:
+ *     everything the tier calls, and Google refuses `messages.send` and `drafts.send` for the
+ *     combination (measured 5 Dec 2026), so the token itself cannot send;
+ *   - otherwise `gmail.readonly` as the base (also keeps the post-consent getProfile smoke test
+ *     working for a filters-only grant);
+ *   - `filters` → adds `gmail.settings.basic`.
+ * The default (read, manage, filters) is `[gmail.readonly, gmail.messages.modify, gmail.labels,
+ * gmail.settings.basic]`; until 0.36.0 it was `[gmail.modify, gmail.settings.basic]`.
  */
 export function authScopesForTiers(tiers: Set<ToolTier>): string[] {
-  const scopes = [tiers.has("manage") || tiers.has("drafts") ? GMAIL_MODIFY : GMAIL_READONLY];
+  const scopes = tiers.has("drafts")
+    ? [GMAIL_MODIFY]
+    : tiers.has("manage")
+      ? [GMAIL_READONLY, GMAIL_MESSAGES_MODIFY, GMAIL_LABELS]
+      : [GMAIL_READONLY];
   if (tiers.has("filters")) scopes.push(GMAIL_SETTINGS_BASIC);
   return scopes;
+}
+
+/** Whether a grant includes a scope Google accepts on `messages.send`. */
+export function grantCanSend(granted: string[]): boolean {
+  return granted.includes(GMAIL_MODIFY);
 }
 
 /**
@@ -131,13 +155,14 @@ export function serverInstructions(tiers: Set<ToolTier>): string {
 
 /**
  * Which of `required` a grant of `granted` does NOT cover — by *capability*, not string equality.
- * `gmail.modify` is a strict superset of `gmail.readonly`, so a token authorized for the full
- * surface satisfies a later read-only deployment. Comparing literally would flag such a healthy
+ * `gmail.modify` is a strict superset of `gmail.readonly`, `gmail.messages.modify` and
+ * `gmail.labels`, so a token authorized for the full surface, or before 0.36.0, satisfies the
+ * `manage` tier and a later read-only deployment. Comparing literally would flag such a healthy
  * setup as broken and push the user into re-consenting with a narrower scope.
  */
 export function missingScopes(granted: string[], required: string[]): string[] {
   const effective = new Set(granted);
-  if (effective.has(GMAIL_MODIFY)) effective.add(GMAIL_READONLY);
+  if (effective.has(GMAIL_MODIFY)) [GMAIL_READONLY, GMAIL_MESSAGES_MODIFY, GMAIL_LABELS].forEach((s) => effective.add(s));
   return required.filter((s) => !effective.has(s));
 }
 
@@ -147,7 +172,9 @@ export const scopeShort = (s: string): string => s.replace("https://www.googleap
 /** Which tools stop working when a given scope is absent — the half a user actually notices. */
 const SCOPE_COVERS: Record<string, string> = {
   [GMAIL_READONLY]: "reading anything at all (search, get_thread, read_attachment, …)",
-  [GMAIL_MODIFY]: "every write (label, archive, trash, snooze, sweep, bulk_modify, drafts)",
+  [GMAIL_MODIFY]: "saving drafts (create_draft, update_draft)",
+  [GMAIL_MESSAGES_MODIFY]: "every change to mail (label, archive, read state, trash, snooze, sweep, bulk_modify)",
+  [GMAIL_LABELS]: "creating, recolouring and deleting labels (create_label, snooze, delete_label)",
   [GMAIL_SETTINGS_BASIC]: "filter management (list_filters, preview_filter, create_filter, delete_filter)",
 };
 

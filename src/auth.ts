@@ -7,7 +7,14 @@ import fs from "node:fs/promises";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { authScopesForTiers, draftsEnabled, resolveEnabledTiers, GMAIL_MODIFY, GMAIL_SETTINGS_BASIC } from "./tiers.js";
+import {
+  authScopesForTiers,
+  draftsEnabled,
+  resolveEnabledTiers,
+  GMAIL_MESSAGES_MODIFY,
+  GMAIL_MODIFY,
+  GMAIL_SETTINGS_BASIC,
+} from "./tiers.js";
 import { CliError, ToolError } from "./cli.js";
 import {
   ENC_TYPE,
@@ -30,8 +37,10 @@ import { isInvalidGrant } from "./gmail.js";
 
 /**
  * The OAuth scopes to request are derived from the enabled tool tiers (see tiers.ts):
- * `gmail.modify` for read+write, `gmail.settings.basic` only when the `filters` tier is on
- * (it grants no send capability). Default (all tiers) = modify + settings.basic, as before.
+ * `gmail.readonly` + `gmail.messages.modify` + `gmail.labels` for the `manage` tier,
+ * `gmail.modify` only with the `drafts` tier, `gmail.settings.basic` only when the `filters` tier
+ * is on. Default (read, manage, filters) = the first three + settings.basic since 0.36.0;
+ * before, it was modify + settings.basic, and such a token still covers every tier.
  * Users who authorized before a scope they now need must re-run `--auth`; until then a call
  * needing the missing scope surfaces an actionable insufficient-scope message (see gmail.ts),
  * and — when the granted scopes were recorded (see persistToken) — the filter tools are
@@ -108,7 +117,7 @@ export function discoverAccounts(): string[] {
 /**
  * At-rest encryption of token.json.
  *
- * token.json holds a refresh token + client secret (scope `gmail.modify`). On disk it is protected
+ * token.json holds a refresh token + client secret (the scopes of the enabled tiers). On disk it is protected
  * only by `mode 0o600`, which is a no-op on Windows. By default a new token is encrypted with
  * AES-256-GCM under a random key kept in the OS keystore (envelope `v: 2`, see keystore.ts). Setting
  * `MAILWARDEN_TOKEN_PASSPHRASE` instead keys the same cipher by scrypt from a passphrase (`v: 1`,
@@ -352,14 +361,14 @@ export function hasFilterScope(): boolean | undefined {
 }
 
 /**
- * Whether the stored token can write (gmail.modify) — true/false when the granted
- * scopes are known, undefined when they aren't. Snooze sweeping (--sweep /
+ * Whether the stored token can change mail (gmail.messages.modify, or gmail.modify which covers
+ * it) — true/false when the granted scopes are known, undefined when they aren't. Snooze sweeping (--sweep /
  * MAILWARDEN_AUTO_SWEEP) writes, so a read-only grant can't sweep; index.ts warns
  * up front instead of failing silently every hour.
  */
 export function hasModifyScope(): boolean | undefined {
   const scopes = persistedScopes();
-  return scopes === null ? undefined : scopes.includes(GMAIL_MODIFY);
+  return scopes === null ? undefined : scopes.includes(GMAIL_MODIFY) || scopes.includes(GMAIL_MESSAGES_MODIFY);
 }
 
 async function loadSavedToken(): Promise<OAuth2Client | null> {

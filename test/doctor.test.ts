@@ -6,7 +6,7 @@ import {
   shouldLiveCheck,
   type DoctorInputs,
 } from "../src/doctor.js";
-import { GMAIL_MODIFY, GMAIL_SETTINGS_BASIC, GMAIL_READONLY, type ToolTier } from "../src/tiers.js";
+import { authScopesForTiers, GMAIL_MODIFY, GMAIL_SETTINGS_BASIC, GMAIL_READONLY, type ToolTier } from "../src/tiers.js";
 
 const tiers = (...t: ToolTier[]) => new Set(t);
 
@@ -95,8 +95,36 @@ describe("buildReport", () => {
         enabledTiers: tiers("read"),
       }),
     );
-    expect(check(r, "Scopes")).toMatchObject({ status: "ok" });
+    // Not ok, though: the token also carries gmail.modify, which can send, and read needs none of it.
+    expect(check(r, "Scopes")).toMatchObject({ status: "warn" });
+    expect(check(r, "Scopes").detail).toContain("gmail.modify, which Google also accepts for sending mail");
     expect(reportExitCode(r)).toBe(0);
+  });
+
+  it("warns, not fails, on a gmail.modify token from before 0.36.0 for the default tiers, and names the narrower set", () => {
+    const r = buildReport(
+      inputs({
+        grantedScopes: { known: true, scopes: [GMAIL_MODIFY, GMAIL_SETTINGS_BASIC] },
+        requiredScopes: authScopesForTiers(tiers("read", "manage", "filters")),
+        enabledTiers: tiers("read", "manage", "filters"),
+      }),
+    );
+    expect(check(r, "Scopes")).toMatchObject({ status: "warn" });
+    expect(check(r, "Scopes").detail).toContain(
+      "gmail.readonly, gmail.messages.modify, gmail.labels, gmail.settings.basic, which cannot send",
+    );
+    expect(reportExitCode(r)).toBe(0);
+  });
+
+  it("stays ok for gmail.modify when the drafts tier needs it", () => {
+    const r = buildReport(
+      inputs({
+        grantedScopes: { known: true, scopes: [GMAIL_MODIFY] },
+        requiredScopes: authScopesForTiers(tiers("read", "manage", "drafts")),
+        enabledTiers: tiers("read", "manage", "drafts"),
+      }),
+    );
+    expect(check(r, "Scopes")).toMatchObject({ status: "ok" });
   });
 
   it("never reports unknown scopes as ok — not even for an encrypted token", () => {

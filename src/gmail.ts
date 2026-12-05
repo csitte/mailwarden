@@ -1145,7 +1145,8 @@ export class Gmail {
           "insufficient_scope",
           "mailwarden's saved authorization is missing a Gmail scope this operation needs. " +
             "Filter management (list_filters/preview_filter/create_filter/delete_filter) needs 'gmail.settings.basic'; " +
-            "a write action (label/archive/trash/snooze/sweep) needs 'gmail.modify', which a read-only grant lacks. " +
+            "a change to mail (label/archive/trash/snooze/sweep) needs 'gmail.messages.modify' (or 'gmail.modify'), and creating a label 'gmail.labels', which a read-only grant lacks; " +
+            "saving a draft needs 'gmail.modify'. " +
             "Re-run `mailwarden --auth` with the tiers you need enabled (MAILWARDEN_TOOLS), then retry.",
         );
       }

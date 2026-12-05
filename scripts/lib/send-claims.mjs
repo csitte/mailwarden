@@ -3,11 +3,16 @@
  * SCOPE, and requires each one to be a known, checked site.
  *
  * Why this exists. The project's central promise is that there is no way to send mail. The
- * precise version of it is: Google enforces that only in the `read` tier (`gmail.readonly`,
- * which the send endpoints reject); in `manage`/`filters` the token is `gmail.modify`, and
- * Google *does* accept that scope on `messages.send` — there the promise rests on the tool
- * surface and on the egress guard. Writing "the scopes cannot send" is therefore false for
- * every tier but one.
+ * precise version of it, since 0.36.0: Google enforces it at the token in every tier but
+ * `drafts` — `read` holds `gmail.readonly`, `manage` holds `gmail.readonly` +
+ * `gmail.messages.modify` + `gmail.labels`, `filters` adds `gmail.settings.basic`, and the send
+ * endpoints reject each set with 403 (measured 5 December 2026, scripts/probe-scopes.mjs). The
+ * `drafts` tier holds `gmail.modify`, and Google *does* accept that scope on `messages.send` —
+ * there the promise rests on the tool surface and on the egress guard, and so it does for a
+ * token authorized before 0.36.0. `gmail.messages.modify` is not on Google's published scope
+ * list, so the claim is as old as the measurement. Until 0.36.0 `manage` held `gmail.modify`
+ * and "the scopes cannot send" was false for every tier but one; it is still false for
+ * `drafts`, and a sentence that does not say which tier it means is still the failure.
  *
  * That exact sentence has now been written twice and shipped twice: in six files at once
  * (found 2026-08-13, see docs/RELEASE-CHECKS.md) and again in the "next to a Workspace
@@ -37,7 +42,7 @@
 
 /** Something that names or implies an OAuth scope. */
 export const SCOPE_ANCHOR =
-  /gmail\.(readonly|modify|send|compose|settings\.basic)\b|mail\.google\.com|\bscopes?\b|\bgrants?\b|\bauthoriz\w+\b|\bberechtigt\b|\bScope-\w+/i;
+  /gmail\.(readonly|modify|messages\.modify|labels|send|compose|settings\.basic)\b|mail\.google\.com|\bscopes?\b|\bgrants?\b|\bauthoriz\w+\b|\bberechtigt\b|\bScope-\w+/i;
 
 /** A denial of sending, in either language, in either order. */
 export const NO_SEND = new RegExp(
@@ -93,14 +98,29 @@ export function findScopeAnchoredClaims(text) {
  */
 export const ALLOWED = [
   {
-    file: "docs/ROADMAP.md",
-    excerpt: "A write scope that cannot send, if Google has one.",
-    why: "A question, not a claim: whether such a scope exists is what scripts/probe-scopes.mjs measures (comparison of 4 Dec 2026). It says nothing about what gmail.modify can do. If the measurement finds none, the roadmap item is dropped, not reworded into a claim.",
+    file: "README.md",
+    excerpt: "A token authorized before 0.36.0 still carries `gmail.modify` as well: it keeps working, `--check` warns, and `mailwarden --auth` replaces it with one that cannot send.",
+    why: "Names the tier-less exception (an old gmail.modify token can send) and says the replacement is the set measured to be refused. Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 insufficient scope on messages.send and drafts.send for gmail.readonly+gmail.messages.modify+gmail.labels, with and without gmail.settings.basic, against 400 Recipient address required for the gmail.modify control in the same run.",
+  },
+  {
+    file: "SECURITY.md",
+    excerpt: "Google refuses each of these sets on `messages.send` and `drafts.send` with 403 insufficient scope",
+    why: "The scope-level claim itself, with the method and the control named in the same sentence; the paragraph goes on to the three limits (undocumented scope, the drafts tier, tokens from before 0.36.0). Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 insufficient scope on messages.send and drafts.send for gmail.readonly+gmail.messages.modify+gmail.labels, with and without gmail.settings.basic, against 400 Recipient address required for the gmail.modify control in the same run.",
   },
   {
     file: "docs/ROADMAP.md",
-    excerpt: "If one relabels and trashes but cannot call `messages.send`, the `manage` tier asks for it instead of `gmail.modify`",
-    why: "Conditional on the measurement, and it states the present correctly by implication: today the promise holds at the tool surface only, because gmail.modify can send. Once a scope is measured and adopted, this sentence moves into README/SECURITY with the measurement cited, and goes through this list again.",
+    excerpt: "~~**A write scope that cannot send.**~~ Built 5 December 2026",
+    why: "A record of the roadmap item being built, naming the scopes and the measurement. Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 insufficient scope on messages.send and drafts.send for gmail.readonly+gmail.messages.modify+gmail.labels, with and without gmail.settings.basic, against 400 Recipient address required for the gmail.modify control in the same run.",
+  },
+  {
+    file: "src/doctor.ts",
+    excerpt: "because a fresh --auth gives a token that cannot send",
+    why: "Only reached when no enabled tier needs gmail.modify (grantCanSend on the required set is false), i.e. never with the drafts tier. Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 insufficient scope on messages.send and drafts.send for gmail.readonly+gmail.messages.modify+gmail.labels, with and without gmail.settings.basic, against 400 Recipient address required for the gmail.modify control in the same run.",
+  },
+  {
+    file: "src/tiers.ts",
+    excerpt: "Label changes on messages and threads, nothing else: no reading, no trash endpoint, no send.",
+    why: "Describes gmail.messages.modify alone, as measured; the same comment cites the measurement. Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 insufficient scope on messages.send and drafts.send for gmail.readonly+gmail.messages.modify+gmail.labels, with and without gmail.settings.basic, against 400 Recipient address required for the gmail.modify control in the same run.",
   },
   {
     file: "src/gmail.ts",
@@ -123,29 +143,9 @@ export const ALLOWED = [
     why: "Tool claim about unsubscribe: RFC 8058 one-click needs no send scope, which is true in every tier. Says nothing about what the granted scopes could do.",
   },
   {
-    file: "README.md",
-    excerpt: "the only tier whose no-send property Google enforces",
-    why: "The precise statement itself — names read as the only enforced tier.",
-  },
-  {
-    file: "README.md",
-    excerpt: "a `manage` one cannot send because there is nothing to call",
-    why: "Explicitly grounds the manage tier in the tool surface, not the scope.",
-  },
-  {
-    file: "README.md",
-    excerpt: "the one scope in which no-send is enforced by Google rather than b",
-    why: "Names gmail.readonly as the single Google-enforced case.",
-  },
-  {
     file: "SECURITY.md",
     excerpt: "which Google **does** accept on `messages.send`",
     why: "Threat model, states the manage-tier exception outright.",
-  },
-  {
-    file: "SECURITY.md",
-    excerpt: "There is no send-free write scope for an installed app",
-    why: "A statement about Google's scope catalogue, not a promise that our scopes cannot send.",
   },
   {
     file: "CLAUDE.md",
@@ -166,11 +166,6 @@ export const ALLOWED = [
     file: "docs/RELEASE-CHECKS.md",
     excerpt: "die Aussage suchen, nicht die Formulierung",
     why: "Records why the first grep-based attempt missed files; quotes the patterns it used.",
-  },
-  {
-    file: "src/auth.ts",
-    excerpt: "The OAuth scopes to request are derived from the enabled tool tiers",
-    why: "Describes scope derivation; the no-send words in range belong to the tier list, not to a promise.",
   },
   {
     file: "src/tiers.ts",

@@ -71,15 +71,24 @@ mailbox content).
   external recipient. This is the primary exfiltration defense and the reason it is a hard design
   rule, not a feature gap. The opt-in `drafts` tier writes drafts and still sends nothing; what that
   leaves open is threat 10, and threat 11 for files attached from the disk.
-- **Scope-level guarantee — in `read` deployments.** With `MAILWARDEN_TOOLS=read` (or
-  `MAILWARDEN_READONLY=1`) the only scope requested is `gmail.readonly`, and Google itself refuses
-  that token on `messages.send`. A `manage`/`filters` deployment holds `gmail.modify`, which Google
-  **does** accept on `messages.send` — there the no-send property rests on the tool surface (no
-  compose/reply/forward/send tool exists, and none can be registered at runtime), not on Google's
-  enforcement. There is no send-free write scope for an installed app: `messages.modify` accepts only
-  `mail.google.com`, `gmail.modify`, and the domain-wide-delegation-only `gmail.modify.restricted`.
-  So a `read` deployment cannot send *even if the binary were replaced*; a `manage` one cannot send
-  because there is nothing to call.
+- **Scope-level guarantee — in every tier but `drafts` (since 0.36.0).** A `read` deployment
+  requests only `gmail.readonly`; `manage` requests `gmail.readonly`, `gmail.messages.modify` and
+  `gmail.labels`, and `filters` adds `gmail.settings.basic`. Google refuses each of these sets on
+  `messages.send` and `drafts.send` with 403 insufficient scope — measured 5 December 2026 with `scripts/probe-scopes.mjs`, which
+  calls each method with an input that cannot take effect, so the status separates "this scope may
+  call it" from "it may not" without sending anything; `gmail.modify` in the same run reached
+  `messages.send` and failed only on the missing recipient. `gmail.messages.modify` reaches
+  `messages.modify`, `threads.modify` and `messages.batchModify` and nothing else, so trash and
+  untrash move the `TRASH` label, which the same measurement showed leaves the labels exactly as
+  `threads.trash` does. Such a deployment cannot send *even if the binary were replaced*. Three
+  limits: `gmail.messages.modify` is not on Google's published scope list (Google's own Gmail MCP
+  tool reference names it), so Google could change what it permits or stop granting it, and the
+  claim is as old as the measurement; the `drafts` tier needs `gmail.modify`, which Google **does**
+  accept on `messages.send`, so there the no-send property rests on the tool surface (no
+  compose/reply/forward/send tool exists, and none can be registered at runtime) and the egress
+  guard; and a token authorized before 0.36.0 carries `gmail.modify` too until `--auth` runs again
+  (`--check` warns about it). `gmail.modify.restricted`, which Google's REST reference names for
+  `messages.modify`, is refused at consent (`invalid_scope`).
 - **Egress guard — the tool surface is no longer the only floor.** Every authenticated Gmail request
   passes one checkpoint (`src/egress.ts`, wrapped around the auth client's `request`), which refuses
   anything outside the list of endpoints `mailwarden` actually uses. `messages.send`, `drafts.send`,
@@ -106,8 +115,8 @@ mailbox content).
   spelling Google answers to. That table is a snapshot of the revision it was generated from, not a
   live query — no test here reaches the network — so a Gmail endpoint added later surfaces when the
   table is regenerated, not on its own. It does not harden the
-  *token*: a stolen `gmail.modify` refresh token still sends mail from
-  somewhere else — only the `read` tier's scope prevents that.
+  *token*: a stolen `gmail.modify` refresh token — the `drafts` tier's, or one authorized before
+  0.36.0 — still sends mail from somewhere else; the scopes of the other tiers prevent that.
 - **Where the checkpoint sits is part of the guarantee.** The guard wraps the auth client's
   `request`, which is the last point every call passes no matter which code path built it. The
   alternative — checking in the tool or handler layer, where the intent is legible and the error
@@ -332,7 +341,7 @@ A backup, a synced folder, or another machine exposes `token.json`.
   Any other answer, or no answer, leaves everything in place and says so: deleting first would leave
   no token to revoke with, while a grant may still stand. A revoked refresh token is dead everywhere,
   so this also ends a stolen copy — the one remedy for threat 1's residual risk (a stolen
-  `gmail.modify` token used elsewhere) that needs no browser. Google may treat the revocation as the
+  token used elsewhere) that needs no browser. Google may treat the revocation as the
   end of the whole grant of this OAuth client for that account, so other machines or token files for
   the same account can need `--auth` again. The request is a plain HTTPS POST to Google's OAuth host,
   outside the Gmail client the egress guard wraps; the guard passes that host for token refresh
@@ -712,9 +721,9 @@ Stating these plainly is part of the threat model:
 - **A compromised AI client or machine.** `mailwarden` trusts the client it speaks to; if that client
   is malicious it can drive every tool the enabled tiers expose — but *only* those tools, so still no
   send and no hard delete. A compromised **machine** is worse: it holds the token and can call the
-  Gmail API directly, bypassing the tool surface entirely. In a `manage`/`filters` deployment that
-  token carries `gmail.modify`, which Google accepts for sending; only a `read` deployment's
-  `gmail.readonly` token is harmless in that scenario (threat 1).
+  Gmail API directly, bypassing the tool surface entirely. That token reads all mail and, outside
+  `read`, relabels and trashes it; with the `drafts` tier, or from before 0.36.0, it carries
+  `gmail.modify`, which Google accepts for sending (threat 1).
 - **The other tools in the same assistant.** This is the limit most worth stating, because it is not
   an edge case but the normal setup. Removing the send path closes the exfiltration route *through
   this server*; it does not close the assistant's other routes. A client that can fetch a URL, write

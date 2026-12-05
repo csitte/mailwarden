@@ -52,15 +52,15 @@ still requires it — and one setting here matters more than all the others.
    organizations; with a plain Gmail account, External is your only option — and it's fine.)
 3. Fill in the minimum: app name (e.g. `mailwarden`), your email as user support email and
    developer contact. Everything else can stay empty.
-4. **Scopes:** you can skip this page. mailwarden requests its scopes
-   (`gmail.modify` for read + label/archive/trash, and `gmail.settings.basic` for filter
-   management) at authorization time; they do not need to be pre-declared here. The exact scopes
-   follow your enabled tool tiers (`MAILWARDEN_TOOLS`, see the README) — the default requests both;
-   a `read`-only setup asks only for `gmail.readonly`. Note that `gmail.modify` *is* a scope Gmail
-   accepts for sending; mailwarden never does, because it registers no tool that could. If you want
-   that ruled out at Google's end rather than mailwarden's, authorize a `read` deployment. The opt-in
-   `drafts` tier also needs `gmail.modify` — `read,drafts` therefore does not keep the
-   `gmail.readonly` token of a plain `read` setup.
+4. **Scopes:** you can skip this page. mailwarden requests its scopes at authorization time; they
+   do not need to be pre-declared here. The exact scopes follow your enabled tool tiers
+   (`MAILWARDEN_TOOLS`, see the README) — the default requests `gmail.readonly`,
+   `gmail.messages.modify` (label/archive/trash), `gmail.labels` and `gmail.settings.basic` (filter
+   management), a set Gmail refuses to send with; a `read`-only setup asks only for
+   `gmail.readonly`. `gmail.messages.modify` is not in the console's scope picker, which is one more
+   reason to skip this page. The opt-in `drafts` tier needs `gmail.modify`, which *is* a scope
+   Gmail accepts for sending; mailwarden never does, because it registers no tool that could, but
+   with that tier the promise rests on mailwarden, not on Google.
 5. If the console asks for **test users**, add your own Gmail address.
 6. **Now the important part — publish the app:** on the consent-screen overview, under
    **Publishing status**, click **Publish app** and confirm. The status must read
@@ -142,7 +142,7 @@ npx -y mailwarden --auth
 ```
 
 What happens: a browser window opens on Google's consent page, you pick your account,
-approve the `gmail.modify` and `gmail.settings.basic` scopes, and the terminal prints a success line. mailwarden stores
+approve the scopes, and the terminal prints a success line. mailwarden stores
 the refresh token in `~/.mailwarden/token.json` (mode `0600`) — that's the only local state
 it keeps, and you never have to do this again on this machine.
 
@@ -176,7 +176,7 @@ account. **Run this first whenever something doesn't work** — it usually names
 
 ### The "unverified app" warning is normal
 
-Because `gmail.modify` is a restricted scope and your app hasn't gone through Google's
+Because mailwarden asks for restricted Gmail scopes and your app hasn't gone through Google's
 (paid, CASA-audit) verification, Google shows a **"Google hasn't verified this app"**
 interstitial. For a self-created, self-used app this is expected and safe — *you* are the
 developer it warns you about:
@@ -352,7 +352,8 @@ account JSON won't work.
 
 Scopes are tied to tool tiers. Filter management (`list_filters`/`preview_filter`/`create_filter`/`delete_filter`)
 needs `gmail.settings.basic`; write actions (label/archive/trash/snooze, and the snooze sweep) need
-`gmail.modify`. If your stored token was granted before you needed a scope — or you authorized with a
+`gmail.messages.modify`, creating a label `gmail.labels`, and saving drafts `gmail.modify`. A token
+authorized before 0.36.0 holds `gmail.modify`, which covers all three. If your stored token was granted before you needed a scope — or you authorized with a
 narrower `MAILWARDEN_TOOLS` (e.g. `read` or `read,manage`) than you now run with — mailwarden tells
 you in up to three places, and which ones you get depends on what it can read about your token:
 
@@ -370,9 +371,9 @@ you in up to three places, and which ones you get depends on what it can read ab
 A read-only grant likewise can't run the snooze sweep (`--sweep` / `MAILWARDEN_AUTO_SWEEP`), and
 warns at startup. Fix in all cases: run
 `npx -y mailwarden --auth` with the tiers you need enabled — the default (`MAILWARDEN_TOOLS` unset)
-grants `gmail.modify` + `gmail.settings.basic` and covers every tier, the opt-in `drafts` tier
-included (it needs no scope of its own; it only has to be named in `MAILWARDEN_TOOLS` where the
-server runs). See the README "Tool tiers" section for how tiers map to tools and scopes.
+grants `gmail.readonly`, `gmail.messages.modify`, `gmail.labels` and `gmail.settings.basic` and
+covers `read`, `manage` and `filters`; the opt-in `drafts` tier needs `gmail.modify`, so name it in
+`MAILWARDEN_TOOLS` before you run `--auth`, as well as where the server runs. See the README "Tool tiers" section for how tiers map to tools and scopes.
 
 ### Authorized the wrong Google account
 

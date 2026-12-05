@@ -463,6 +463,8 @@ describe("tier-derived scopes + recorded-scope gating", () => {
   const MODIFY = "https://www.googleapis.com/auth/gmail.modify";
   const READONLY = "https://www.googleapis.com/auth/gmail.readonly";
   const SETTINGS = "https://www.googleapis.com/auth/gmail.settings.basic";
+  const MESSAGES_MODIFY = "https://www.googleapis.com/auth/gmail.messages.modify";
+  const LABELS = "https://www.googleapis.com/auth/gmail.labels";
   let tmp: string;
 
   afterEach(async () => {
@@ -479,20 +481,20 @@ describe("tier-derived scopes + recorded-scope gating", () => {
     return await import("../src/auth.js");
   }
 
-  it("requests modify+settings.basic by default and records the granted scopes", async () => {
+  it("requests a set that cannot send by default and records the granted scopes", async () => {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), "mw-auth-"));
     await fs.writeFile(
       path.join(tmp, "credentials.json"),
       JSON.stringify({ installed: { client_id: "cid", client_secret: "cs", redirect_uris: ["http://localhost"] } }),
     );
-    const granted = `${MODIFY} ${SETTINGS}`;
+    const granted = `${READONLY} ${MESSAGES_MODIFY} ${LABELS} ${SETTINGS}`;
     mocks.runConsentFlow.mockResolvedValue({ refresh_token: "rt", scope: granted });
 
     const { getAuth } = await freshAuthWithTools(tmp); // no MAILWARDEN_TOOLS → all tiers
     await getAuth(true);
 
     expect(mocks.runConsentFlow).toHaveBeenCalledWith(
-      expect.objectContaining({ scopes: [MODIFY, SETTINGS] }),
+      expect.objectContaining({ scopes: [READONLY, MESSAGES_MODIFY, LABELS, SETTINGS] }),
     );
     const stored = JSON.parse(await fs.readFile(path.join(tmp, "token.json"), "utf8"));
     expect(stored.scope).toBe(granted); // recorded so registration can gate without a network call
@@ -536,6 +538,10 @@ describe("tier-derived scopes + recorded-scope gating", () => {
     await writeToken(MODIFY); // granted, but without settings.basic
     mod = await freshAuthWithTools(tmp);
     expect(mod.hasFilterScope()).toBe(false);
+    expect(mod.hasModifyScope()).toBe(true);
+
+    await writeToken(`${READONLY} ${MESSAGES_MODIFY} ${LABELS}`); // the manage set since 0.36.0
+    mod = await freshAuthWithTools(tmp);
     expect(mod.hasModifyScope()).toBe(true);
 
     await writeToken(READONLY); // read-only grant → can't write/sweep

@@ -25,8 +25,9 @@ describe("scopeGapMessage", () => {
 
   it("names the missing scope, what it covers, and what IS granted", () => {
     const msg = scopeGapMessage([GMAIL_READONLY], tiers("read", "manage"), CMD);
-    expect(msg).toContain("gmail.modify");
-    expect(msg).toContain("every write");
+    expect(msg).toContain("gmail.messages.modify, gmail.labels");
+    expect(msg).toContain("every change to mail");
+    expect(msg).not.toContain("gmail.modify");
     // The half the pre-existing runtime message could not have: what the token actually carries.
     expect(msg).toContain("It currently grants gmail.readonly");
     expect(msg).toContain(CMD);
@@ -42,7 +43,7 @@ describe("scopeGapMessage", () => {
 
   it("reports both missing scopes at once", () => {
     const msg = scopeGapMessage([GMAIL_READONLY], tiers("manage", "filters"), CMD);
-    expect(msg).toContain("gmail.modify");
+    expect(msg).toContain("gmail.messages.modify");
     expect(msg).toContain("gmail.settings.basic");
   });
 
