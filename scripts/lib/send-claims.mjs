@@ -99,6 +99,11 @@ export function findScopeAnchoredClaims(text) {
 export const ALLOWED = [
   {
     file: "README.md",
+    excerpt: "Google refuses to send with the token (one from before 0.36.0 can, until re-authorized); ⚠️ opt-in draft-only tier, whose token can",
+    why: "Comparison-table cell: names both exceptions in the cell itself, the drafts tier and a token from before 0.36.0 (Grok review MW08), as the qualified prose further down does. Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 on messages.send and drafts.send for every set the tiers but drafts ask for.",
+  },
+  {
+    file: "README.md",
     excerpt: "A token authorized before 0.36.0 still carries `gmail.modify` as well: it keeps working, `--check` warns, and `mailwarden --auth` replaces it with one that cannot send.",
     why: "Names the tier-less exception (an old gmail.modify token can send) and says the replacement is the set measured to be refused. Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 insufficient scope on messages.send and drafts.send for gmail.readonly+gmail.messages.modify+gmail.labels, with and without gmail.settings.basic, against 400 Recipient address required for the gmail.modify control in the same run.",
   },
