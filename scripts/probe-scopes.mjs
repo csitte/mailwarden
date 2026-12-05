@@ -25,18 +25,32 @@
  * you want it gone, by re-running `mailwarden --auth` (which asks for the tier's own scopes) or at
  * https://myaccount.google.com/permissions.
  *
- *   node scripts/probe-scopes.mjs [scope ...]
+ *   node scripts/probe-scopes.mjs [--trash-label] [scope[+scope...] ...]
  *
- * Scopes are given without the `https://www.googleapis.com/auth/` prefix. With none, it measures
+ * Scopes are given without the `https://www.googleapis.com/auth/` prefix; `a+b` asks for both in
+ * one consent, to measure a combination. With none, it measures
  * `gmail.messages.modify` and `gmail.modify.restricted`, one consent each, and `gmail.modify` as
  * the control that must reach `messages.send`. Needs a built tree (`npm run build`) and the OAuth
  * client in ~/.mailwarden/credentials.json.
+ *
+ * `--trash-label` answers the one question an inert call cannot: whether a scope that may modify
+ * labels may also move mail into the trash by adding the TRASH label. That needs a real message, so
+ * the FIRST scope set must be able to insert one (`gmail.modify`): it inserts a probe message with
+ * no label (not in the inbox, never sent, invented sender at `.invalid`), each later set adds and
+ * removes TRASH on it by message, by thread and in a batch, and the labels are read back after each
+ * step with the first token. At the end the first token moves the probe message to the trash, where
+ * Gmail deletes it after 30 days.
+ *
+ *   node scripts/probe-scopes.mjs --trash-label gmail.modify gmail.readonly+gmail.messages.modify+gmail.labels
  */
 import { promises as fs } from "node:fs";
 
 const PREFIX = "https://www.googleapis.com/auth/";
 const DEFAULT_SETS = ["gmail.messages.modify", "gmail.modify.restricted", "gmail.modify"];
-const sets = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_SETS;
+const argv = process.argv.slice(2);
+const trashLabel = argv.includes("--trash-label");
+const named = argv.filter((a) => a !== "--trash-label");
+const sets = named.length ? named : DEFAULT_SETS;
 
 const { CRED_PATH, checkCredentials } = await import("../dist/auth.js");
 const { runConsentFlow } = await import("../dist/consent.js");
@@ -92,8 +106,62 @@ function verdict(label, method, status, text) {
   return `allowed (${status}, failed on the input)`;
 }
 
+/** The probe message of --trash-label, inserted with the first set's token. */
+let probe;
+
+async function call(auth, method, path, body) {
+  const res = await fetch(GMAIL + path, {
+    method,
+    headers: body ? { ...auth, "content-type": "application/json" } : auth,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  return { status: res.status, text, json: () => JSON.parse(text) };
+}
+
+async function insertProbe(auth) {
+  const raw = Buffer.from(
+    "From: mailwarden scope probe <probe@mailwarden.invalid>\r\n" +
+      "To: probe@mailwarden.invalid\r\n" +
+      "Subject: mailwarden scope probe - safe to delete\r\n" +
+      `Date: ${new Date().toUTCString()}\r\n\r\n` +
+      "Inserted by scripts/probe-scopes.mjs --trash-label to test trashing by label. Never sent.\r\n",
+  ).toString("base64url");
+  const res = await call(auth, "POST", "/messages?internalDateSource=receivedTime", { raw, labelIds: [] });
+  if (res.status !== 200) {
+    console.log(`  probe message NOT inserted (${res.status}) - the trash-label test needs gmail.modify as the first set`);
+    return undefined;
+  }
+  const { id, threadId } = res.json();
+  console.log(`  probe message inserted: ${id} (no labels, not in the inbox)`);
+  return { id, threadId, auth };
+}
+
+async function labelsOf(id) {
+  const res = await call(probe.auth, "GET", `/messages/${id}?format=minimal`);
+  return res.status === 200 ? (res.json().labelIds ?? []).join(",") || "(none)" : `read failed ${res.status}`;
+}
+
+async function trashByLabel(auth) {
+  const { id, threadId } = probe;
+  const steps = [
+    ["messages.modify +TRASH", `/messages/${id}/modify`, { addLabelIds: ["TRASH"] }],
+    ["messages.modify -TRASH", `/messages/${id}/modify`, { removeLabelIds: ["TRASH"] }],
+    ["threads.modify +TRASH", `/threads/${threadId}/modify`, { addLabelIds: ["TRASH"] }],
+    ["threads.modify -TRASH", `/threads/${threadId}/modify`, { removeLabelIds: ["TRASH"] }],
+    ["batchModify +TRASH", "/messages/batchModify", { ids: [id], addLabelIds: ["TRASH"] }],
+    ["batchModify -TRASH", "/messages/batchModify", { ids: [id], removeLabelIds: ["TRASH"] }],
+  ];
+  console.log("  trash by label, on the probe message:");
+  for (const [label, path, body] of steps) {
+    const res = await call(auth, "POST", path, body);
+    const reason = (res.text.match(/"message":\s*"([^"]{0,110})/) || [, ""])[1];
+    console.log(`    ${label.padEnd(24)} ${res.status}  labels after: ${await labelsOf(id)}${reason ? `  | ${reason}` : ""}`);
+  }
+}
+
 for (const scope of sets) {
-  const scopes = [PREFIX + scope, "email"];
+  const scopes = [...scope.split("+").map((s) => PREFIX + s), "email"];
   console.error(`\n=== ${scope} ===`);
   let tokens;
   try {
@@ -123,4 +191,15 @@ for (const scope of sets) {
     const reason = (text.match(/"message":\s*"([^"]{0,110})/) || [, ""])[1];
     console.log(`  ${label.padEnd(22)} ${verdict(label, method, res.status, text)}${reason ? `  | ${reason}` : ""}`);
   }
+  if (!trashLabel) continue;
+  if (!probe) {
+    if (scope === sets[0]) probe = await insertProbe(auth);
+    continue;
+  }
+  await trashByLabel(auth);
+}
+
+if (probe) {
+  const res = await call(probe.auth, "POST", `/messages/${probe.id}/trash`);
+  console.log(`\nprobe message ${probe.id} moved to the trash (${res.status}); labels now: ${await labelsOf(probe.id)}`);
 }
