@@ -29,6 +29,7 @@
     "postversion": "node scripts/check-site-notice.mjs --warn",
     "site-notice": "node scripts/check-site-notice.mjs",
     "prepublishOnly": "npm run build && npm test",
+    "pretest": "npm run build",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "start": "node dist/index.js",

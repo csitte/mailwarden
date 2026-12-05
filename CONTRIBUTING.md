@@ -17,7 +17,7 @@ is still reproducible with a description of the *shape* of the mail.
 ```bash
 npm install
 npm run build            # tsc, must be clean
-npm test                 # vitest, must be green
+npm test                 # builds first (the PDF worker runs from dist/), then vitest; must be green
 npm run smoke            # packs the tarball, installs it, speaks MCP to it
 ```
 
