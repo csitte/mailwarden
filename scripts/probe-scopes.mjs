@@ -50,6 +50,16 @@
  * on the second with `threads.modify`. Both end in the trash.
  *
  *   node scripts/probe-scopes.mjs --trash-compare gmail.modify gmail.readonly+gmail.messages.modify+gmail.labels
+ *
+ * `--trash-mixed` asks the same for a thread that is not one received message: the first set builds
+ * two threads, each with a received-looking message (INBOX, UNREAD), a reply in SPAM, a reply
+ * already in the trash and a reply draft; it trashes and untrashes the first thread with
+ * `threads.trash`/`threads.untrash`, each later set the second with `threads.modify` +-TRASH, and
+ * every message's labels, the draft's included, are printed after each step. At the end the two
+ * probe drafts are deleted (the script created them a moment before) and both threads go to the
+ * trash.
+ *
+ *   node scripts/probe-scopes.mjs --trash-mixed gmail.modify gmail.readonly+gmail.messages.modify+gmail.labels
  */
 import { promises as fs } from "node:fs";
 
@@ -58,7 +68,8 @@ const DEFAULT_SETS = ["gmail.messages.modify", "gmail.modify.restricted", "gmail
 const argv = process.argv.slice(2);
 const trashLabel = argv.includes("--trash-label");
 const trashCompare = argv.includes("--trash-compare");
-const named = argv.filter((a) => a !== "--trash-label" && a !== "--trash-compare");
+const trashMixed = argv.includes("--trash-mixed");
+const named = argv.filter((a) => !a.startsWith("--trash-"));
 const sets = named.length ? named : DEFAULT_SETS;
 
 const { CRED_PATH, checkCredentials } = await import("../dist/auth.js");
@@ -161,6 +172,61 @@ async function labelsOf(id) {
   return res.status === 200 ? (res.json().labelIds ?? []).join(",") || "(none)" : `read failed ${res.status}`;
 }
 
+/** --trash-mixed: a thread of a received message, a reply in SPAM, one in the trash, and a draft. */
+async function buildMixed(auth, tag) {
+  const subject = `mailwarden scope probe ${tag} - safe to delete`;
+  const mid = (n) => `<probe-${tag}-${n}-${Date.now()}@mailwarden.invalid>`;
+  const first = mid("a");
+  const raw = (id, extra = "") =>
+    Buffer.from(
+      "From: mailwarden scope probe <probe@mailwarden.invalid>\r\n" +
+        "To: probe@mailwarden.invalid\r\n" +
+        `Subject: ${subject}\r\nMessage-ID: ${id}\r\n${extra}` +
+        `Date: ${new Date().toUTCString()}\r\n\r\n` +
+        "Inserted by scripts/probe-scopes.mjs --trash-mixed. Never sent.\r\n",
+    ).toString("base64url");
+  const reply = `In-Reply-To: ${first}\r\nReferences: ${first}\r\n`;
+  const a = await call(auth, "POST", "/messages?internalDateSource=receivedTime", { raw: raw(first), labelIds: ["INBOX", "UNREAD"] });
+  if (a.status !== 200) {
+    console.log(`  thread ${tag} NOT built (${a.status}) - --trash-mixed needs gmail.modify as the first set`);
+    return undefined;
+  }
+  const threadId = a.json().threadId;
+  const names = new Map([[a.json().id, "received"]]);
+  for (const [name, labelIds] of [["spam reply", ["SPAM"]], ["trashed reply", ["TRASH"]]]) {
+    const r = await call(auth, "POST", "/messages?internalDateSource=receivedTime", { raw: raw(mid(name[0]), reply), labelIds, threadId });
+    if (r.status === 200) names.set(r.json().id, name);
+    else console.log(`  ${name} NOT inserted (${r.status})`);
+  }
+  const d = await call(auth, "POST", "/drafts", { message: { raw: raw(mid("d"), reply), threadId } });
+  let draftId;
+  if (d.status === 200) {
+    draftId = d.json().id;
+    names.set(d.json().message.id, "draft");
+  } else console.log(`  draft NOT created (${d.status})`);
+  console.log(`  thread ${tag} built: ${threadId}`);
+  return { threadId, names, draftId };
+}
+
+async function threadLabels(t) {
+  const res = await call(probe.auth, "GET", `/threads/${t.threadId}?format=minimal`);
+  if (res.status !== 200) return `      read failed ${res.status}`;
+  const msgs = res.json().messages ?? [];
+  const seen = msgs.map((m) => `      ${(t.names.get(m.id) ?? m.id).padEnd(14)} ${(m.labelIds ?? []).join(",") || "(none)"}`);
+  for (const [id, name] of t.names) if (!msgs.some((m) => m.id === id)) seen.push(`      ${name.padEnd(14)} NOT IN THE THREAD ANY MORE`);
+  return seen.join("\n");
+}
+
+async function mixedStep(auth, label, path, body, t) {
+  const res = await call(auth, "POST", path, body);
+  const reason = (res.text.match(/"message":\s*"([^"]{0,110})/) || [, ""])[1];
+  console.log(`    ${label} -> ${res.status}${reason ? `  | ${reason}` : ""}`);
+  console.log(await threadLabels(t));
+}
+
+let mixedReal;
+let mixedLabel;
+
 async function trashByLabel(auth) {
   const { id, threadId } = probe;
   const steps = [
@@ -210,6 +276,26 @@ for (const scope of sets) {
     const reason = (text.match(/"message":\s*"([^"]{0,110})/) || [, ""])[1];
     console.log(`  ${label.padEnd(22)} ${verdict(label, method, res.status, text)}${reason ? `  | ${reason}` : ""}`);
   }
+  if (trashMixed) {
+    if (!probe) {
+      if (scope !== sets[0]) continue;
+      probe = { auth };
+      mixedReal = await buildMixed(auth, "1");
+      mixedLabel = mixedReal && (await buildMixed(auth, "2"));
+      if (!mixedReal) continue;
+      console.log("  thread 1 before:");
+      console.log(await threadLabels(mixedReal));
+      await mixedStep(auth, "threads.trash", `/threads/${mixedReal.threadId}/trash`, undefined, mixedReal);
+      await mixedStep(auth, "threads.untrash", `/threads/${mixedReal.threadId}/untrash`, undefined, mixedReal);
+      continue;
+    }
+    if (!mixedLabel) continue;
+    console.log("  thread 2 before:");
+    console.log(await threadLabels(mixedLabel));
+    await mixedStep(auth, "threads.modify +TRASH", `/threads/${mixedLabel.threadId}/modify`, { addLabelIds: ["TRASH"] }, mixedLabel);
+    await mixedStep(auth, "threads.modify -TRASH", `/threads/${mixedLabel.threadId}/modify`, { removeLabelIds: ["TRASH"] }, mixedLabel);
+    continue;
+  }
   if (trashCompare) {
     if (!probe) {
       if (scope !== sets[0]) continue;
@@ -235,6 +321,16 @@ for (const scope of sets) {
   await trashByLabel(auth);
 }
 
+for (const t of [mixedReal, mixedLabel]) {
+  if (!t) continue;
+  if (t.draftId) {
+    const del = await call(probe.auth, "DELETE", `/drafts/${t.draftId}`);
+    console.log(`\nprobe draft ${t.draftId} deleted (${del.status})`);
+  }
+  const res = await call(probe.auth, "POST", `/threads/${t.threadId}/trash`);
+  console.log(`probe thread ${t.threadId} moved to the trash (${res.status})`);
+}
+if (trashMixed) process.exit(0);
 if (viaLabel) {
   const res = await call(probe.auth, "POST", `/threads/${viaLabel.threadId}/trash`);
   console.log(`\nsecond probe message ${viaLabel.id} moved to the trash (${res.status}); labels now: ${await labelsOf(viaLabel.id)}`);
