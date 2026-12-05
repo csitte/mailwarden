@@ -65,10 +65,24 @@ interface Pending {
 
 const scope = new AsyncLocalStorage<Pending>();
 let journalFile: string | undefined;
+/** The prune started with the server; every append waits for it, so none lands in its gap. */
+let pruning: Promise<void> = Promise.resolve();
 
 /** Turn recording on for this process, writing to `file`; `undefined` turns it off (tests). */
 export function setJournalFile(file: string | undefined): void {
   journalFile = file;
+}
+
+/**
+ * Drop expired entries at start, in the background. The first tool call often comes at once, and an
+ * entry appended between the prune's read and its rename would be lost; appends wait for it.
+ */
+export function startPrune(file: string): Promise<void> {
+  pruning = pruneJournal(file).then(
+    () => undefined,
+    (err: Error) => console.error(`mailwarden: could not prune the change journal (${err.message}).`),
+  );
+  return pruning;
 }
 
 export function journalOn(): boolean {
@@ -123,19 +137,39 @@ export function journalPath(dir: string, account: string | null): string {
 }
 
 async function appendEntry(file: string, entry: JournalEntry): Promise<void> {
+  await pruning;
   await fs.mkdir(path.dirname(file), { recursive: true });
   // One line per call, appended: two servers on the same account interleave whole lines.
   await fs.appendFile(file, JSON.stringify(entry) + "\n", { encoding: "utf8", mode: 0o600 });
 }
 
-/** Entries in the file, oldest first. Lines that do not parse are skipped, not fatal. */
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
+
+/** One op in the form the planner expects; anything else would plan the wrong move or throw. */
+function isOp(op: unknown): op is JournalOp {
+  if (typeof op !== "object" || op === null) return false;
+  const o = op as Record<string, unknown>;
+  if (o.kind === "labels") return isStrings(o.add) && isStrings(o.remove) && isStrings(o.messageIds) && isStrings(o.threadIds);
+  if (o.kind === "trashed" || o.kind === "untrashed") return typeof o.threadId === "string" && isStrings(o.messageIds);
+  return false;
+}
+
+/**
+ * Entries in the file, oldest first. A line that does not parse, or whose ops are not in the form
+ * mailwarden writes, is skipped whole, not fatal: one bad line must not block every undo for 30 days.
+ */
 export function parseJournal(text: string): JournalEntry[] {
   const out: JournalEntry[] = [];
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
       const e = JSON.parse(line) as JournalEntry;
-      if (typeof e.at === "string" && typeof e.tool === "string" && Array.isArray(e.ops) && !Number.isNaN(Date.parse(e.at))) {
+      if (
+        typeof e === "object" && e !== null &&
+        typeof e.at === "string" && typeof e.tool === "string" && !Number.isNaN(Date.parse(e.at)) &&
+        Array.isArray(e.ops) && e.ops.every(isOp) &&
+        (e.notRecorded === undefined || isStrings(e.notRecorded))
+      ) {
         out.push(e);
       }
     } catch {
@@ -156,8 +190,10 @@ export function readJournal(file: string): JournalEntry[] {
 
 /**
  * Drop entries older than the retention, at start. Written to a temporary file and renamed, so a
- * crash leaves the old file or the new one, never half of one. A line another server appends in
- * the moment between reading and renaming is lost — one entry, once a start, and said here.
+ * crash leaves the old file or the new one, never half of one. This server's own appends wait for
+ * it (`startPrune`); a line ANOTHER server on the same account appends in the moment between
+ * reading and renaming is lost — one entry, once a start, and said here. Lines that do not
+ * parse are dropped with the expired ones: they were skipped on every read already.
  */
 export async function pruneJournal(file: string, now: number = Date.now()): Promise<number> {
   let text: string;

@@ -26,7 +26,7 @@ import {
   journalPath,
   parseSince,
   planUndo,
-  pruneJournal,
+  startPrune,
   readJournal,
   resolveJournal,
   runJournaled,
@@ -539,7 +539,7 @@ export function registerTools(server: McpServer): void {
   if (journal) {
     const file = journalPath(CONFIG_DIR, activeAccount());
     setJournalFile(file);
-    pruneJournal(file).catch((err: Error) => console.error(`mailwarden: could not prune the change journal (${err.message}).`));
+    void startPrune(file);
   } else {
     setJournalFile(undefined);
   }

@@ -3,11 +3,13 @@ import { mkdtempSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  involved,
   journalPath,
   parseJournal,
   parseSince,
   planUndo,
   pruneJournal,
+  startPrune,
   readJournal,
   recorder,
   resolveJournal,
@@ -61,6 +63,32 @@ describe("parseJournal", () => {
     const good: JournalEntry = { at: "2026-12-04T09:00:00.000Z", tool: "archive", ops: [] };
     const text = [JSON.stringify(good), '{"at":"nope","tool":"x","ops":[]}', '{"tool":"x"}', '{"at":"2026-12-04T10:00'].join("\n");
     expect(parseJournal(text)).toEqual([good]);
+  });
+
+  it("skips a whole line whose ops are not in the form mailwarden writes", () => {
+    const at = "2026-12-04T09:00:00.000Z";
+    const good: JournalEntry = {
+      at,
+      tool: "trash",
+      ops: [
+        { kind: "trashed", threadId: "t1", messageIds: ["m1"] },
+        { kind: "labels", add: ["INBOX"], remove: [], messageIds: ["m1"], threadIds: ["t1"] },
+      ],
+    };
+    const bad = [
+      { at, tool: "x", ops: [{ kind: "moved", threadId: "t1", messageIds: ["m1"] }] }, // unknown kind
+      { at, tool: "x", ops: [null] },
+      { at, tool: "x", ops: [{ kind: "trashed", threadId: "t1" }] }, // no messageIds
+      { at, tool: "x", ops: [{ kind: "labels", add: "INBOX", remove: [], messageIds: ["m1"], threadIds: ["t1"] }] },
+      { at, tool: "x", ops: [{ kind: "labels", add: [1], remove: [], messageIds: ["m1"], threadIds: ["t1"] }] },
+      { at, tool: "x", ops: [], notRecorded: "text" },
+      null,
+    ];
+    const text = [JSON.stringify(good), ...bad.map((b) => JSON.stringify(b))].join("\n");
+    const parsed = parseJournal(text);
+    expect(parsed).toEqual([good]);
+    // What used to throw on a malformed op now plans without it.
+    expect(() => involved(parsed)).not.toThrow();
   });
 });
 
@@ -209,6 +237,24 @@ describe("the journal file", () => {
     expect(readJournal(file)).toEqual([fresh]);
     expect(await pruneJournal(file, NOW)).toBe(0);
     expect(readFileSync(file, "utf8").split("\n").filter(Boolean)).toHaveLength(1);
+  });
+
+  it("keeps an entry appended while the start's prune runs", async () => {
+    const file = path.join(dir(), "journal.jsonl");
+    const old = entry(new Date(Date.now() - 31 * 86_400_000).toISOString(), "archive", []);
+    // Many lines, so the prune's read, write and rename take a while.
+    const fresh = Array.from({ length: 2000 }, () => entry(new Date().toISOString(), "archive", []));
+    writeFileSync(file, [old, ...fresh].map((e) => JSON.stringify(e) + "\n").join(""));
+    setJournalFile(file);
+    const pruned = startPrune(file);
+    await runJournaled("archive", async () => {
+      recorder()!.ops.push({ kind: "labels", add: ["INBOX"], remove: [], messageIds: ["m1"], threadIds: ["t1"] });
+    });
+    await pruned;
+    setJournalFile(undefined);
+    const after = readJournal(file);
+    expect(after).toHaveLength(2001);
+    expect(after.at(-1)!.ops[0]).toMatchObject({ messageIds: ["m1"] });
   });
 
   it("reads a missing file as empty", async () => {
