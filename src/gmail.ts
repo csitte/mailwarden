@@ -1830,7 +1830,10 @@ export class Gmail {
   // while threads.modify is open to gmail.messages.modify, which cannot send. Measured 5 December
   // 2026 (scripts/probe-scopes.mjs --trash-compare) on a received-looking message: both routes
   // leave the same labels behind — INBOX removed, UNREAD, STARRED, IMPORTANT and the category
-  // kept — and both ways out leave INBOX off.
+  // kept — and both ways out leave INBOX off. Measured the same day (--trash-mixed) on a thread with
+  // a reply in SPAM, one already in the trash and a reply draft: identical on both routes too — SPAM
+  // is removed and not restored, the draft is trashed and comes back a draft, and the way out takes
+  // the already-trashed reply out as well (undo_since, which goes by message, does not).
   async trash(threadId: string): Promise<void> {
     const rec = recorder();
     const before = rec ? await this.readLabelsBack([threadId]) : undefined;

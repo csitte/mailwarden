@@ -76,7 +76,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `threads.untrash`.** Those two endpoints need `gmail.modify`; `threads.modify` does not. Measured
   on 5 December 2026 with `scripts/probe-scopes.mjs --trash-compare` on a message carrying INBOX,
   UNREAD, STARRED, IMPORTANT and a category: both routes leave the same labels (INBOX removed, the
-  rest kept), and both ways out leave INBOX off, so the tools behave as before. The egress
+  rest kept), and both ways out leave INBOX off, so the tools behave as before. The same day
+  `--trash-mixed` compared a thread of a received message, a reply in SPAM, a reply already in the
+  trash and a reply draft: again label for label the same on both routes (SPAM removed and not
+  restored, the draft trashed and back as a draft, the already-trashed reply taken out too). The egress
   allowlist no longer lets `threads.trash` and `threads.untrash` through. The demo mailbox models
   the label route the same way.
 

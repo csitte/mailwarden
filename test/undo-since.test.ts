@@ -38,8 +38,11 @@ function mailbox(threads: Record<string, Record<string, string[]>>) {
     for (const id of ids) {
       const s = labels.get(id);
       if (!s) continue;
-      // As Gmail does (measured 5 Dec 2026): moving a message into the trash takes INBOX off.
-      if (add.includes("TRASH") && !s.has("TRASH")) s.delete("INBOX");
+      // As Gmail does (measured 5 Dec 2026): moving a message into the trash takes INBOX and SPAM off.
+      if (add.includes("TRASH") && !s.has("TRASH")) {
+        s.delete("INBOX");
+        s.delete("SPAM");
+      }
       add.forEach((l) => s.add(l));
       remove.forEach((l) => s.delete(l));
     }
@@ -222,6 +225,20 @@ describe("journal on", () => {
     expect(done.structuredContent).toMatchObject({ revert: { untrashThreads: 0, trashThreads: 0 }, failed: [] });
     expect(box.labels("m1")).toEqual(["TRASH"]);
     expect(box.labels("m2")).toEqual(["INBOX"]);
+  });
+
+  it("puts a mixed thread back as it was: inbox, spam, and what was in the trash before", async () => {
+    // The thread of the --trash-mixed measurement, draft apart.
+    const box = mailbox({ t1: { m1: ["INBOX", "UNREAD"], m2: ["SPAM"], m3: ["TRASH"] } });
+    (getAuth as any).mockResolvedValue(box.api);
+    const client = await connect();
+    await call(client, "trash", { threadId: "t1" });
+    expect([box.labels("m1"), box.labels("m2"), box.labels("m3")]).toEqual([["TRASH", "UNREAD"], ["TRASH"], ["TRASH"]]);
+    const done = await call(client, "undo_since", { since: "1h", apply: true });
+    expect(done.structuredContent).toMatchObject({ failed: [] });
+    expect(box.labels("m1")).toEqual(["INBOX", "UNREAD"]);
+    expect(box.labels("m2")).toEqual(["SPAM"]);
+    expect(box.labels("m3")).toEqual(["TRASH"]);
   });
 
   it("puts back in the trash only the messages an untrash took out", async () => {

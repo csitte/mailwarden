@@ -458,9 +458,9 @@ export class DemoMailbox {
           const remove = p.requestBody?.removeLabelIds ?? [];
           this.assertLabels([...add, ...remove]);
           // As Gmail does (measured 2026-12-05; the comment on Gmail.trash in gmail.ts): adding
-          // TRASH drops INBOX like threads.trash; taking it off does not put INBOX back.
+          // TRASH drops INBOX and SPAM like threads.trash; taking it off puts neither back.
           for (const m of messages) {
-            if (add.includes("TRASH") && !m.labelIds.includes("TRASH")) this.relabel(m, add, [...remove, "INBOX"]);
+            if (add.includes("TRASH") && !m.labelIds.includes("TRASH")) this.relabel(m, add, [...remove, "INBOX", "SPAM"]);
             else this.relabel(m, add, remove);
           }
           return ok({ id: p.id, messages: messages.map((m) => this.apiMessage(m, "minimal")) });
