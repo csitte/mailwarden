@@ -206,6 +206,15 @@ async function main(): Promise<void> {
         : `mailwarden: Google reports the token${who} as already expired or revoked.`,
     );
     console.error(`  Deleted ${r.file}${r.keyRemoved ? " and its key in the OS keystore" : ""}.`);
+    if (r.outcome === "already-invalid") {
+      console.error(
+        "  Google gives the same answer for a token it never issued, such as a damaged file: if mailwarden " +
+          "still shows at https://myaccount.google.com/permissions, remove it there.",
+      );
+    }
+    if (r.journal) {
+      console.error(`  The change journal ${r.journal} stays (message ids and labels, 30 days); delete it too if you want nothing left.`);
+    }
     console.error(
       "  Google may end every token it issued to this OAuth client for this Google account, not only this one: " +
         "a second machine or token file for the same account may need `mailwarden --auth` again.",

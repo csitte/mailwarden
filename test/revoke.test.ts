@@ -95,7 +95,15 @@ describe("revokeStoredToken", () => {
   it("reports the address recorded with the token", async () => {
     await fs.writeFile(file(), plaintext({ email: "me@example.com" }));
     const report = await (await fresh()).revokeStoredToken(ok());
-    expect(report).toEqual({ file: file(), email: "me@example.com", outcome: "revoked", keyRemoved: false });
+    expect(report).toEqual({ file: file(), email: "me@example.com", outcome: "revoked", keyRemoved: false, journal: null });
+  });
+
+  it("names the change journal it leaves behind", async () => {
+    await fs.writeFile(file(), plaintext());
+    await fs.writeFile(path.join(tmp, "journal.jsonl"), "");
+    const report = await (await fresh()).revokeStoredToken(ok());
+    expect(report.journal).toBe(path.join(tmp, "journal.jsonl"));
+    expect(await exists(path.join(tmp, "journal.jsonl"))).toBe(true);
   });
 
   it("deletes the local token when Google says it is already invalid", async () => {

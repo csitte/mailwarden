@@ -500,6 +500,22 @@ describe("tier-derived scopes + recorded-scope gating", () => {
     expect(stored.scope).toBe(granted); // recorded so registration can gate without a network call
   });
 
+  it("says right after the consent which scope the user unticked", async () => {
+    tmp = await fs.mkdtemp(path.join(os.tmpdir(), "mw-auth-"));
+    await fs.writeFile(
+      path.join(tmp, "credentials.json"),
+      JSON.stringify({ installed: { client_id: "cid", client_secret: "cs", redirect_uris: ["http://localhost"] } }),
+    );
+    mocks.runConsentFlow.mockResolvedValue({ refresh_token: "rt", scope: `${READONLY} ${MESSAGES_MODIFY} ${SETTINGS}` });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { getAuth } = await freshAuthWithTools(tmp);
+    await getAuth(true);
+    const said = err.mock.calls.map((c) => String(c[0])).join(" ");
+    err.mockRestore();
+    expect(said).toContain("the consent screen left out gmail.labels");
+    expect(said).toContain("leave every box ticked");
+  });
+
   it("requests only gmail.readonly for a read-only tier selection", async () => {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), "mw-auth-"));
     await fs.writeFile(

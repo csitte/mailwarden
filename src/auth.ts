@@ -10,7 +10,9 @@ import os from "node:os";
 import {
   authScopesForTiers,
   draftsEnabled,
+  missingScopes,
   resolveEnabledTiers,
+  scopeShort,
   GMAIL_MESSAGES_MODIFY,
   GMAIL_MODIFY,
   GMAIL_SETTINGS_BASIC,
@@ -34,6 +36,7 @@ import { openKeyStore } from "./keystore-io.js";
 // because that is where it is normally raised (the API layer), and the overwrite guard needs the
 // same judgement: a token Google rejects is dead, a token that merely timed out is not.
 import { isInvalidGrant } from "./gmail.js";
+import { journalPath } from "./journal.js";
 
 /**
  * The OAuth scopes to request are derived from the enabled tool tiers (see tiers.ts):
@@ -483,6 +486,8 @@ export interface RevokeReport {
   outcome: "revoked" | "already-invalid";
   /** Whether the token's key was removed from the OS keystore (false: no key, or it could not be). */
   keyRemoved: boolean;
+  /** The account's change journal, when there is one: ids and labels, left in place, so said. */
+  journal: string | null;
 }
 
 /** POST the refresh token to Google's revocation endpoint. Injected in tests. */
@@ -559,7 +564,9 @@ export async function revokeStoredToken(post: RevokePost = postRevoke): Promise<
     const opened = await openKeyStore();
     if (opened.ok) keyRemoved = await opened.store.delete(keyId).catch(() => false);
   }
-  return { file, email, outcome, keyRemoved };
+  const journal = journalPath(CONFIG_DIR, account);
+  const journalLeft = await fs.access(journal).then(() => journal, () => null);
+  return { file, email, outcome, keyRemoved, journal: journalLeft };
 }
 
 /** Validated OAuth client credentials, or an actionable reason they're unusable. */
@@ -1012,5 +1019,16 @@ export async function getAuth(interactive = false, opts: { force?: boolean } = {
 
   await persistToken(client, cred, account, fresh.email);
   cachedClient = null; // a later non-interactive load re-reads the freshly stored token
+  // Google's consent screen lets each scope be unticked. Say it now, with the browser still open,
+  // rather than at the first tool call that fails for it.
+  if (typeof tokens.scope === "string") {
+    const left = missingScopes(tokens.scope.split(/\s+/).filter(Boolean), scopes);
+    if (left.length > 0) {
+      console.error(
+        `mailwarden: the consent screen left out ${left.map(scopeShort).join(", ")}; the tools that need it will fail. ` +
+          `Run \`mailwarden --auth${account ? ` --account ${account}` : ""}\` again and leave every box ticked.`,
+      );
+    }
+  }
   return client;
 }
