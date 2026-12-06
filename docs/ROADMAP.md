@@ -62,24 +62,24 @@ recorded per version in [`CHANGELOG.md`](../CHANGELOG.md) — this file only kee
   `drafts.send` stay on the egress denylist, and only a person pressing Send in Gmail sends anything.
   What remains is stated plainly (`SECURITY.md`, threat 10): a draft can carry what an injected mail
   asked for, and the protection is the human reading it before Send.
+- **A write scope that cannot send** (0.36.0, 5 December 2026; from the comparison of 4 December
+  2026). Measured with `scripts/probe-scopes.mjs`: `manage` (and `filters`) ask for
+  `gmail.readonly`, `gmail.messages.modify` and `gmail.labels`, which Google refuses on
+  `messages.send` and `drafts.send` (decision Chris). `gmail.modify.restricted` is refused at
+  consent. Only the `drafts` tier still needs `gmail.modify`, and a token authorized before 0.36.0
+  keeps it until the next `--auth`.
+- **Text from PDF attachments** in `read_attachment` (0.36.0; wanted since the comparison of 24
+  November 2026). The text layer, parsed in a worker thread with memory, growth and time limits
+  (`unpdf`, exact pin). Needs Node 22; on Node 20 a PDF is refused with that reason.
+- **An undo that outlives the conversation** (0.36.0, opt-in). `MAILWARDEN_JOURNAL=1` keeps a
+  local record of the label changes mailwarden made, and `undo_since` reverts them after the session
+  that made them ended, as `TrainedLoop/mailhub-mcp` and `obeddiaz/safe-mail-mcp` do. The design
+  had ruled out local state beyond the token; Chris decided on 4 December 2026 to allow this one,
+  holding ids and labels only, for 30 days.
 
 ## Next
 
-From the comparison of 4 December 2026:
-
-1. ~~**A write scope that cannot send.**~~ Built 5 December 2026, unreleased: measured with
-   `scripts/probe-scopes.mjs`, `manage` now asks for `gmail.readonly`, `gmail.messages.modify` and
-   `gmail.labels`, which Google refuses on `messages.send` (decision Chris). `gmail.modify.restricted`
-   is refused at consent.
-2. ~~**Text from PDF attachments** in `read_attachment`.~~ Built 4 December 2026, unreleased: the
-   text layer, parsed in a worker thread with memory, growth and time limits (`unpdf`, exact pin).
-3. ~~**An undo that outlives the conversation**~~ Built 4 December 2026, unreleased, opt-in
-   (`MAILWARDEN_JOURNAL=1`, `undo_since`; decision Chris, ids and labels only, 30 days). The
-   original note: **An undo that outlives the conversation** — a local record of the label changes mailwarden
-   made, so that "undo what you did this morning" works after the session that did it ended
-   (`TrainedLoop/mailhub-mcp` and `obeddiaz/safe-mail-mcp` keep one). Today `undo: true` returns
-   the inverse to the caller and keeps nothing. A record on disk would be local state beyond the
-   token, which the design has so far ruled out.
+Empty after the comparison of 4 December 2026: its three entries shipped in 0.36.0 (above).
 
 Shipped: MCP SDK v2 / spec 2026-07-28 (step 1 in 0.32.0, step 2 in 0.35.0, see
 [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)).

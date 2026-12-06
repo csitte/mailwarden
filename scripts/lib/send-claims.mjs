@@ -114,7 +114,7 @@ export const ALLOWED = [
   },
   {
     file: "docs/ROADMAP.md",
-    excerpt: "~~**A write scope that cannot send.**~~ Built 5 December 2026",
+    excerpt: "- **A write scope that cannot send** (0.36.0, 5 December 2026",
     why: "A record of the roadmap item being built, naming the scopes and the measurement. Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 insufficient scope on messages.send and drafts.send for gmail.readonly+gmail.messages.modify+gmail.labels, with and without gmail.settings.basic, against 400 Recipient address required for the gmail.modify control in the same run.",
   },
   {
