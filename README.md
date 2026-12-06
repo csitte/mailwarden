@@ -825,10 +825,19 @@ own Google Cloud project, your own client. Read them and decide for yourself; th
 legal advice. Two related points:
 
 - **Google's usage tiers page** ([quota-usage-tiers](https://developers.google.com/workspace/guides/quota-usage-tiers))
-  says the same for February 1, 2027: AI agents "must use MCP servers instead of REST APIs", and
-  projects whose clients are agents should "plan to switch from calling REST APIs directly to MCP"
-  before then. The one technical effect it names is that an agentic client calling the REST APIs
-  directly is held to the Standard tier quotas, the published quotas mailwarden has always run on.
+  puts that requirement at February 1, 2027 for *external* agents: "External AI agents or similar
+  access tools accessing Google Workspace data must use Google Workspace MCP servers or the Google
+  Workspace command-line interface", and "Internal agentic use cases aren't required to use MCP."
+  When first published on November 24, 2026 the page said this of AI agents without the word
+  "external"; the wording read here is that of December 6, 2026. The one technical effect it names
+  is that an external agent calling the REST APIs directly is held to the Standard tier quotas, the
+  published quotas mailwarden has always run on. Its internal-use exception covers "projects used by
+  users within the same Google Workspace organization that don't share their API or MCP access
+  directly with third-party services"; a plain Gmail account belongs to no such organization, so that
+  exception is out of reach there (and the setup guide has the OAuth client as External for that
+  reason). For a Workspace organization with an Internal client it is open whether a model hosted by
+  a third party counts as such sharing; Google has not said. The addendum itself has not changed
+  since November 24, 2026, knows neither "external" nor an exception, and remains the text that binds.
 - **Don't untick the "AI-powered agent" checkbox** to get out of that
   ([setup guide](https://github.com/csitte/mailwarden/blob/main/docs/SETUP.md#the-ai-powered-agent-checkbox)):
   the addendum forbids letting a tool avoid classification.

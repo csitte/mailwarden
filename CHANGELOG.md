@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **README and setup guide: Google's usage tiers page now limits the MCP requirement to external
+  agents.** The page said on 2026-11-24 that AI agents "must use MCP servers instead of REST APIs";
+  read on 2026-12-06 it says so of "external AI agents or similar access tools", adds the Google
+  Workspace command-line interface as a second route, and exempts internal agentic use with an
+  internal-use exception for projects used within one Workspace organization that do not share API or
+  MCP access with third-party services. The README quotes the new wording, says why the exception is
+  out of reach for a plain Gmail account (no organization; External client), and leaves open whether
+  a third-party-hosted model counts as such sharing, which Google has not said. The addendum itself is
+  unchanged. Reported by csitte.at, which had re-read the page on 2026-12-05.
+
 ## [0.36.0] - 2026-12-05
 
 ### Added
