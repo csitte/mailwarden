@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **`undo_since` tells a change that is already back from one changed since.** A message that
+  already shows the state from before a recorded change — undone by an earlier `undo_since`, or set
+  back by hand — needs nothing and is now counted in the new `alreadyBack` field. Until now it was
+  listed in `changedSince`, so a second run after `apply: true` reported every reverted message as
+  "changed since". `changedSince` now holds only messages that show neither the change nor the state
+  before it. Nothing is written differently; only the report changes. Labels cannot tell an earlier
+  undo from a hand-made revert, so the field does not try. Found in a live test in a real mailbox on
+  7 December 2026: six changes (labels, read state, trash, snooze, back to the inbox, one set back
+  by hand) were restored exactly, and the second preview listed all six as changed.
 - **README and setup guide: Google's usage tiers page now limits the MCP requirement to external
   agents.** The page said on 2026-11-24 that AI agents "must use MCP servers instead of REST APIs";
   read on 2026-12-06 it says so of "external AI agents or similar access tools", adds the Google

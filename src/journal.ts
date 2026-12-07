@@ -253,8 +253,16 @@ export interface SinceUndoPlan {
   /** Threads to take out of the trash, and to put back in it, as a whole. */
   untrash: string[];
   trash: string[];
-  /** Messages whose labels no longer show the recorded change: left alone. */
+  /**
+   * Messages whose labels show neither the recorded change nor the state before it: changed since,
+   * by hand or otherwise, and left alone.
+   */
   changedSince: string[];
+  /**
+   * Messages already showing the state from before every recorded change to them — undone earlier,
+   * or set back by hand. Nothing to do. Labels cannot tell those two apart, so the name does not try.
+   */
+  alreadyBack: string[];
   /** Messages that could not be read now (deleted, or the read failed): left alone. */
   unreadable: string[];
 }
@@ -274,6 +282,9 @@ export function planUndo(
   for (const [id, labels] of current) sim.set(id, new Set(labels));
   const changedSince = new Set<string>();
   const unreadable = new Set<string>();
+  // Messages with at least one change still to revert, and with at least one change already back.
+  const pending = new Set<string>();
+  const back = new Set<string>();
 
   const ops = entries.flatMap((e) => e.ops);
   for (let i = ops.length - 1; i >= 0; i--) {
@@ -289,6 +300,10 @@ export function planUndo(
         if (op.remove.every((l) => labels.has(l)) && op.add.every((l) => !labels.has(l))) {
           for (const l of op.remove) labels.delete(l);
           for (const l of op.add) labels.add(l);
+          pending.add(id);
+        } else if (op.add.every((l) => labels.has(l)) && op.remove.every((l) => !labels.has(l))) {
+          // Already as before the change: the inverse holds, the simulation needs nothing.
+          back.add(id);
         } else {
           changedSince.add(id);
         }
@@ -302,7 +317,10 @@ export function planUndo(
         for (const id of present) {
           if (want) sim.get(id)!.delete("TRASH");
           else sim.get(id)!.add("TRASH");
+          pending.add(id);
         }
+      } else if (present.every((id) => sim.get(id)!.has("TRASH") !== want)) {
+        for (const id of present) back.add(id);
       } else {
         for (const id of present) changedSince.add(id);
       }
@@ -350,6 +368,7 @@ export function planUndo(
     untrash: [...untrash],
     trash: [...trash],
     changedSince: [...changedSince].filter((id) => !unreadable.has(id)),
+    alreadyBack: [...back].filter((id) => !pending.has(id) && !changedSince.has(id) && !unreadable.has(id)),
     unreadable: [...unreadable],
   };
 }

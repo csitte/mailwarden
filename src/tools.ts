@@ -1083,7 +1083,7 @@ function registerUndoSince(registerTool: McpServer["registerTool"]): void {
         `Only available when the operator turned the change journal on (MAILWARDEN_JOURNAL=1); it holds ${JOURNAL_RETENTION_DAYS} days, ids and labels only. ` +
         "`since` is a duration back from now (`90m`, `3h`, `2d`) or an ISO 8601 time. " +
         "WITHOUT `apply: true` NOTHING IS CHANGED: the answer lists the recorded changes (time, tool, labels, counts) and what reverting them would do. Show that to the user and call again with apply:true only after they agree. " +
-        "Each change is reverted only where the message still shows it: a message whose labels were changed since, by hand or otherwise, is left alone and listed in `changedSince`. Several changes to one message are taken back newest first and applied as one. " +
+        "Each change is reverted only where the message still shows it: a message whose labels were changed since, by hand or otherwise, is left alone and listed in `changedSince`; one that already shows the state from before the change — undone earlier, or set back by hand — needs nothing and is counted in `alreadyBack`, so a second undo_since says so instead of reporting it as changed. Several changes to one message are taken back newest first and applied as one. " +
         "Changes made without a recorded inverse are named in `notRecorded` (more than 500 messages in one change, or a read that failed before it). A label created by a change stays in the mailbox. Trash is taken back per message: a message out of the trash comes back with the labels trashing took off (INBOX), and one that was in the trash before the change stays there. mailwarden's own draft mark is never set back by an undo; such a step is listed in `failed` and the rest goes on. undo_since's own changes are not recorded. " +
         "USE WHEN: the user wants mailwarden's changes from earlier undone — 'undo what you did this morning'. " +
         "DO NOT USE: right after a bulk_modify that returned `undo` (use undo_bulk_modify), or for changes made outside mailwarden — those are not in the journal. " +
@@ -1115,6 +1115,7 @@ function registerUndoSince(registerTool: McpServer["registerTool"]): void {
         }),
         changedSince: z.array(z.string()),
         changedSinceCount: z.number(),
+        alreadyBack: z.number(),
         unreadable: z.number(),
         submittedMessages: z.number().optional(),
         failed: z.array(z.object({ ids: z.array(z.string()), error: z.string() })).optional(),
@@ -1157,6 +1158,7 @@ function registerUndoSince(registerTool: McpServer["registerTool"]): void {
         },
         changedSince: plan.changedSince.slice(0, 50),
         changedSinceCount: plan.changedSince.length,
+        alreadyBack: plan.alreadyBack.length,
         unreadable: plan.unreadable.length,
       };
       if (!apply) return ok({ ...base, applied: false });

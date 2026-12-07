@@ -184,12 +184,18 @@ describe("journal on", () => {
     box.hand(["m2"], ["INBOX", "Label_9"]); // the user put m2 back and labelled it
 
     const done = await call(client, "undo_since", { since: "1h", apply: true });
-    expect(done.structuredContent).toMatchObject({ changedSince: ["m2"], submittedMessages: 1 });
+    // m2 is already back in the inbox: nothing to do, and said so rather than called "changed".
+    expect(done.structuredContent).toMatchObject({ changedSince: [], alreadyBack: 1, submittedMessages: 1 });
     expect(box.labels("m1")).toEqual(["INBOX"]);
     expect(box.labels("m2")).toEqual(["INBOX", "Label_9"]);
 
     const again = await call(client, "undo_since", { since: "1h", apply: true });
-    expect(again.structuredContent).toMatchObject({ revert: { messages: 0 }, submittedMessages: 0 });
+    expect(again.structuredContent).toMatchObject({
+      revert: { messages: 0 },
+      submittedMessages: 0,
+      changedSinceCount: 0,
+      alreadyBack: 2,
+    });
   });
 
   it("takes a trashed thread out of the trash", async () => {

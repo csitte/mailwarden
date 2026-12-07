@@ -106,12 +106,23 @@ describe("planUndo", () => {
     expect(plan.changedSince).toEqual([]);
   });
 
-  it("leaves alone a message whose labels no longer show the change", () => {
+  it("counts as already back a message set back by hand, and leaves it alone", () => {
     const e = entry("2026-12-04T09:00:00Z", "archive", [labels(["INBOX"], [], ["m1", "m2"], ["t1", "t2"])]);
     // m2 was moved back to the inbox by hand since.
     const plan = planUndo([e], map({ m1: [], m2: ["INBOX"] }), map({ m1: "t1", m2: "t2" }));
     expect(plan.steps).toEqual([{ add: ["INBOX"], remove: [], messageIds: ["m1"], threadIds: ["t1"] }]);
-    expect(plan.changedSince).toEqual(["m2"]);
+    expect(plan.changedSince).toEqual([]);
+    expect(plan.alreadyBack).toEqual(["m2"]);
+  });
+
+  it("leaves alone a message that shows neither the change nor the state before it", () => {
+    // The change took Label_7 off and put Label_21 on; since then Label_7 came back by hand,
+    // Label_21 stayed. Reverting would be a guess.
+    const e = entry("2026-12-04T09:00:00Z", "modify_labels", [labels(["Label_7"], ["Label_21"], ["m1"], ["t1"])]);
+    const plan = planUndo([e], map({ m1: ["Label_7", "Label_21"] }), map({ m1: "t1" }));
+    expect(plan.steps).toEqual([]);
+    expect(plan.changedSince).toEqual(["m1"]);
+    expect(plan.alreadyBack).toEqual([]);
   });
 
   it("reverts several changes to one message newest first, as one net change", () => {
@@ -127,15 +138,26 @@ describe("planUndo", () => {
     const e2 = entry("2026-12-04T10:00:00Z", "modify_labels", [labels([], ["Label_9"], ["m1"], ["t1"])]);
     // Label_9 was removed by hand: the newer change no longer shows; the archive still does.
     const plan = planUndo([e1, e2], map({ m1: [] }), map({ m1: "t1" }));
-    expect(plan.changedSince).toEqual(["m1"]);
+    expect(plan.changedSince).toEqual([]);
+    // m1 still has a change to revert, so it is not "already back" as a whole.
+    expect(plan.alreadyBack).toEqual([]);
     expect(plan.steps).toEqual([{ add: ["INBOX"], remove: [], messageIds: ["m1"], threadIds: ["t1"] }]);
   });
 
-  it("is a no-op the second time: a reverted change no longer shows", () => {
+  it("is a no-op the second time, and says the change is already back", () => {
     const e = entry("2026-12-04T09:00:00Z", "archive", [labels(["INBOX"], [], ["m1"], ["t1"])]);
     const plan = planUndo([e], map({ m1: ["INBOX"] }), map({ m1: "t1" }));
     expect(plan.steps).toEqual([]);
-    expect(plan.changedSince).toEqual(["m1"]);
+    expect(plan.changedSince).toEqual([]);
+    expect(plan.alreadyBack).toEqual(["m1"]);
+  });
+
+  it("a message with one change back and one changed since is changed since, not back", () => {
+    const e1 = entry("2026-12-04T09:00:00Z", "archive", [labels(["INBOX"], [], ["m1"], ["t1"])]);
+    const e2 = entry("2026-12-04T10:00:00Z", "modify_labels", [labels(["Label_7"], ["Label_21"], ["m1"], ["t1"])]);
+    // e2 half undone by hand (Label_7 back, Label_21 still on); e1 back (INBOX there).
+    const plan = planUndo([e1, e2], map({ m1: ["INBOX", "Label_7", "Label_21"] }), map({ m1: "t1" }));
+    expect(plan).toMatchObject({ steps: [], changedSince: ["m1"], alreadyBack: [] });
   });
 
   it("untrashes a thread the change trashed, while it is still in the trash", () => {
@@ -147,7 +169,13 @@ describe("planUndo", () => {
   it("does not untrash a thread someone took out of the trash since", () => {
     const e = entry("2026-12-04T09:00:00Z", "trash", [{ kind: "trashed", threadId: "t1", messageIds: ["m1"] }]);
     const plan = planUndo([e], map({ m1: ["INBOX"] }), map({ m1: "t1" }));
-    expect(plan).toMatchObject({ untrash: [], changedSince: ["m1"] });
+    expect(plan).toMatchObject({ untrash: [], changedSince: [], alreadyBack: ["m1"] });
+  });
+
+  it("leaves a thread alone when only part of what was trashed is back out", () => {
+    const e = entry("2026-12-04T09:00:00Z", "trash", [{ kind: "trashed", threadId: "t1", messageIds: ["m1", "m2"] }]);
+    const plan = planUndo([e], map({ m1: ["TRASH"], m2: [] }), map({ m1: "t1", m2: "t1" }));
+    expect(plan).toMatchObject({ untrash: [], steps: [], changedSince: ["m1", "m2"], alreadyBack: [] });
   });
 
   it("puts back in the trash a thread the change took out", () => {
