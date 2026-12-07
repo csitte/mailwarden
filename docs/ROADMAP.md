@@ -115,3 +115,13 @@ in the OS keystore, as `agentcomms` and `gmail-tidy-mcp` do it; it shipped in 0.
 - **Mailbox syncing/caching of any kind** — every call stays live against the Gmail API.
 - **Forwarding filters** — `create_filter` never produces one; `list_filters` surfaces existing
   forwards for auditing.
+
+## Known costs, left as they are
+
+- **A draft that needs a dialog reads Gmail twice** (Risk 3 in
+  [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)). The thread, the send-as list and the sent-to lookups are
+  read once per round, so twice for one yes. It costs quota, not correctness: every second-round
+  read feeds the dialog's digest, and a different result asks again. Splitting `draft-flow.ts` into
+  "prepare" and "commit" would save those reads, but it reworks the step right before a draft is
+  saved, the most sensitive part of the tier. Decided on 7 December 2026 to leave it; worth
+  reopening only if the quota a draft spends becomes a problem in practice.
