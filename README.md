@@ -911,6 +911,10 @@ accounts on 31 October 2026 and stays on only as a curated directory of verified
 404 (checked 9 November 2026). There is no Smithery install path: install with `npx` or the `.mcpb`
 above. 0.23.0 was the last version published on Smithery.
 
+**Serverdex** — a directory page built from the MCP Registry entry, with the install command and a
+daily check of the repository: [serverdex.io/server/io-github-csitte-mailwarden](https://serverdex.io/server/io-github-csitte-mailwarden).
+It is a listing, not a separate install path; its grade is the directory's own reading, not a code audit.
+
 **Remote (Streamable HTTP)** — for a VPS / claude.ai custom connector:
 ```bash
 # Loopback + token required by default. For real hosting, bind outward and keep the token:
