@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `credentials.json`; without the verifier it cannot.
 
 ### Changed
+- **README and SECURITY.md: a server that sends drafts by id skips the reading.**
+  `taylorwilsdon/google_workspace_mcp` sends any stored draft by id since v2.10.0, `klodr/gmail-mcp`
+  has `send_draft`; beside the `drafts` tier on the same mailbox, keep their Gmail below send. Named
+  in "Running it next to a Workspace server" and as a limit of threat 10.
 - **A client with URL-mode dialogs only is told what would give it the form.** Such a client
   (OpenClaw without its MCP Apps host) was already refused every action that asks for a yes; the
   refusal now names `openclaw config set mcp.apps.enabled true --strict-json`. On a 2025 connection

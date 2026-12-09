@@ -591,6 +591,12 @@ closely, a draft an injected mail shaped — its recipient, or text from elsewhe
   writing, including content read from other mail. The dialog shows the recipients and the start of
   the text; it is not a review of the whole draft. The protection that remains is the person reading
   the draft before pressing Send, and nothing in this server can replace that.
+- **Another server can skip the reading.** That last protection holds only while a person is the one
+  who sends. A second MCP server on the same mailbox that sends a stored draft by its id sends a
+  mailwarden draft without anyone opening it: `taylorwilsdon/google_workspace_mcp` does since v2.10.0
+  (`send_gmail_message` with `draft_id`, read 9 December 2026), `klodr/gmail-mcp` with `send_draft`.
+  mailwarden cannot see or stop that; the setup can, by keeping the other server's Gmail below send
+  ([README](README.md#running-it-next-to-a-workspace-server)).
 
 ### 11. Prompt injection → a local file in a draft (`drafts` tier only)
 `create_draft` and `update_draft` can attach files, and so they are the one place mailwarden reads a

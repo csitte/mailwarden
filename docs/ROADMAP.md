@@ -94,8 +94,8 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
      published (skills there are MIT-0; publishing is a separate decision).
 2. **README: a suite server can now send our drafts.** `taylorwilsdon/google_workspace_mcp` v2.10.0
    (8 December 2026) sends a stored draft by id. Whoever runs it next to the `drafts` tier should
-   keep its Gmail level below `send`; the section "Running it next to a Workspace server" should say
-   so.
+   keep its Gmail level below `send`. Built, unreleased: said in that README section and as a limit
+   of threat 10 in `SECURITY.md`, with `klodr/gmail-mcp`'s `send_draft` beside it.
 3. **Long bulk runs within a client's tool timeout.** OpenClaw aborts a tool call after 60 seconds
    by default. A bulk run or a re-verified search over many threads should return what it finished
    rather than nothing, or document the limit.

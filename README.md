@@ -101,6 +101,13 @@ Practical shape: point the suite server at the services you want and disable its
 [tier rule](#more-than-two-accounts) in mind — at most one mailbox per client config should carry
 writing tiers.
 
+With the `drafts` tier this matters twice. A draft mailwarden saves waits for you to press Send in
+Gmail, and that wait is the check. A server beside it that can send a draft by its id skips the
+check: since v2.10.0 (8 December 2026) `taylorwilsdon/google_workspace_mcp`'s `send_gmail_message`
+takes a `draft_id` and sends any stored draft, one mailwarden saved included, and `klodr/gmail-mcp`
+has `send_draft`. If you run either beside mailwarden on the same mailbox, keep its Gmail below the
+send level (`--permissions gmail:organize`, or `gmail:drafts`, or `--read-only`) or its Gmail tools off.
+
 ### Why re-verification matters — a concrete case
 
 Ask an assistant to *"archive the unread promotional mail that's already skipped my inbox"* and it will reach for the obvious query, `category:updates is:unread -in:inbox`. A server that trusts Gmail's index now archives threads you had already read — mail you never meant to touch, gone in a bulk action you can't easily reverse.
