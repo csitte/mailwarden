@@ -79,7 +79,31 @@ recorded per version in [`CHANGELOG.md`](../CHANGELOG.md) — this file only kee
 
 ## Next
 
-Empty after the comparison of 4 December 2026: its three entries shipped in 0.36.0 (above).
+From the comparison of 9 December 2026, in order of value; noted on Chris' request, none started:
+
+1. **OpenClaw.** The Gmail skills on ClawHub that we checked all send (`steipete/gog`,
+   `byungkyu/gmail`, `hith3sh/gmail-email`), and a search found none without a send path, while OpenClaw's own security guide recommends a read-only reader
+   agent for mail. Four parts:
+   - **Consent without a browser on the host.** `--auth` waits for Google's redirect on 127.0.0.1,
+     which a headless OpenClaw host cannot open. A mode that prints the URL and takes the redirect URL
+     back on stdin, or a fixed port for `ssh -L`; `docs/SETUP.md` says nothing about either today.
+   - **A refusal that names the fix.** OpenClaw offers form dialogs only with `mcp.apps.enabled`
+     (off by default) and advertises URL-mode elicitation otherwise; mailwarden then refuses every
+     action that needs a confirmation, as it should, but the message does not say what to switch on.
+   - **An OpenClaw section in `docs/SETUP.md`**: a global install instead of `npx` (the probe in
+     `openclaw mcp add` waits five seconds), the 60-second tool timeout, the token passphrase as a
+     `${VAR}` reference, tier advice (`read` for a reader agent).
+   - **A ClawHub skill** built from `skills/triage`, tested on a real OpenClaw host before it is
+     published (skills there are MIT-0; publishing is a separate decision).
+2. **README: a suite server can now send our drafts.** `taylorwilsdon/google_workspace_mcp` v2.10.0
+   (8 December 2026) sends a stored draft by id. Whoever runs it next to the `drafts` tier should
+   keep its Gmail level below `send`; the section "Running it next to a Workspace server" should say
+   so.
+3. **Long bulk runs within a client's tool timeout.** OpenClaw aborts a tool call after 60 seconds
+   by default. A bulk run or a re-verified search over many threads should return what it finished
+   rather than nothing, or document the limit.
+4. **Measure `gmail.send.self`.** Google's `send_message` reference names it; the scope list does
+   not. `scripts/probe-scopes.mjs` can say what it permits. Low value: no tier would use it.
 
 Shipped: MCP SDK v2 / spec 2026-07-28 (step 1 in 0.32.0, step 2 in 0.35.0, see
 [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)).
