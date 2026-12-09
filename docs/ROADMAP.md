@@ -85,12 +85,11 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
    `byungkyu/gmail`, `hith3sh/gmail-email`), and a search found none without a send path, while OpenClaw's own security guide recommends a read-only reader
    agent for mail. Four parts:
    - **Consent without a browser on the host.** Built, unreleased: `--auth --manual` (see item 6).
-   - **A refusal that names the fix.** OpenClaw offers form dialogs only with `mcp.apps.enabled`
-     (off by default) and advertises URL-mode elicitation otherwise; mailwarden then refuses every
-     action that needs a confirmation, as it should, but the message does not say what to switch on.
-   - **An OpenClaw section in `docs/SETUP.md`**: a global install instead of `npx` (the probe in
-     `openclaw mcp add` waits five seconds), the 60-second tool timeout, the token passphrase as a
-     `${VAR}` reference, tier advice (`read` for a reader agent).
+   - **A refusal that names the fix.** Built, unreleased: a URL-mode-only client is refused with
+     `openclaw config set mcp.apps.enabled true --strict-json` in the text, on both protocol eras.
+   - **An OpenClaw section in `docs/SETUP.md`.** Built, unreleased, from OpenClaw's documentation and
+     source. Still open: a run on a real OpenClaw host, and whether OpenClaw's form card reaches a
+     messaging channel such as Telegram.
    - **A ClawHub skill** built from `skills/triage`, tested on a real OpenClaw host before it is
      published (skills there are MIT-0; publishing is a separate decision).
 2. **README: a suite server can now send our drafts.** `taylorwilsdon/google_workspace_mcp` v2.10.0

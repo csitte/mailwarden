@@ -56,7 +56,26 @@ const PDF_REFUSALS: Record<Extract<PdfText, { ok: false }>["reason"], string> = 
   unavailable: "The PDF reader could not start here, which is a fault of this installation, not of the file; save it with download_attachment instead.",
   "too large": "Reading this PDF needed more memory than read_attachment allows (a crafted file can unpack to gigabytes) and was stopped; save it with download_attachment instead.",
 };
-import { answersADialog, beginRound, NeedsConfirmation, requestCanAsk, requestCanShowForm, roundOf } from "./dialog.js";
+import {
+  answersADialog,
+  beginRound,
+  elicitationCanShowForm,
+  NeedsConfirmation,
+  requestCanAsk,
+  requestCanShowForm,
+  roundOf,
+} from "./dialog.js";
+
+/**
+ * A client that declares elicitation but only in URL mode cannot show mailwarden's form, and the
+ * action is refused under `ask` as under `require`: it declared that it can ask, so going ahead
+ * unasked would be the wrong reading. OpenClaw is such a client until its MCP Apps host is on
+ * (`mcp.apps.enabled`, off by default; read 9 December 2026), and the refusal says so, because
+ * the operator who meets it is usually the one who can flip it.
+ */
+const FORM_DIALOG_MISSING =
+  "The confirmation dialog could not be shown (this client offers only URL-mode dialogs, and mailwarden's is a form). Nothing was done. " +
+  "On OpenClaw, form dialogs come with its MCP Apps host: `openclaw config set mcp.apps.enabled true --strict-json`, then restart the gateway.";
 import {
   CONFIRM_SCHEMA,
   confirmPlan,
@@ -271,12 +290,7 @@ async function confirmWithUser(
           "MAILWARDEN_CONFIRM=require, and this client cannot show a confirmation dialog (no elicitation support). Nothing was done.",
       );
     }
-    if (!requestCanShowForm(ctx)) {
-      throw new ToolError(
-        "declined_by_user",
-        "The confirmation dialog could not be shown (this client offers only URL-mode dialogs, and mailwarden's is a form). Nothing was done.",
-      );
-    }
+    if (!requestCanShowForm(ctx)) throw new ToolError("declined_by_user", FORM_DIALOG_MISSING);
     return roundOf(ctx).confirm(message, binding);
   }
   const era = dialogEra(server, ctx);
@@ -294,6 +308,10 @@ async function confirmWithUser(
       refusal ??
         "MAILWARDEN_CONFIRM=require, and this client cannot show a confirmation dialog (no elicitation support). Nothing was done.",
     );
+  }
+  // On 2025 the SDK would refuse the form itself, with its own wording; this one names the fix.
+  if (!elicitationCanShowForm(server.server.getClientCapabilities()?.elicitation)) {
+    throw new ToolError("declined_by_user", FORM_DIALOG_MISSING);
   }
   let answer;
   try {

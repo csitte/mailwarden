@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of waiting out its ten minutes. Modelled on `gogcli`'s manual flow (read 9 December 2026).
   Tried against Google the same day: a plain `--auth` in Windows Terminal, and a `--manual` consent
   approved in a browser on a second machine with the address pasted back; both stored a refresh token.
+- **OpenClaw in the setup guide and the README.** A section on running mailwarden under OpenClaw:
+  global install (its `mcp add` probe waits only seconds), `--auth --manual` with a passphrase on a
+  host without a keystore, `read` as the tier for a reader agent, the MCP Apps switch for dialogs,
+  the 60-second tool-call limit and where downloads land. Written from OpenClaw's documentation and
+  source; not yet run on an OpenClaw host.
 - **PKCE on every consent.** `--auth` now sends an S256 challenge (RFC 7636) and exchanges the code
   with its verifier, as Google recommends for installed apps on a loopback redirect. Until now the
   `state` check refused a callback this run had not started, but a code read off the real callback
@@ -27,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `credentials.json`; without the verifier it cannot.
 
 ### Changed
+- **A client with URL-mode dialogs only is told what would give it the form.** Such a client
+  (OpenClaw without its MCP Apps host) was already refused every action that asks for a yes; the
+  refusal now names `openclaw config set mcp.apps.enabled true --strict-json`. On a 2025 connection
+  mailwarden now refuses it itself, with that text, instead of passing on the SDK's own wording.
 - **README comparison: three columns read again on 9 December 2026.** `taylorwilsdon`
   (`519111dd`, v2.10.0), `aaronsb` (`ce32119a`) and `klodr` (`6866c414`, v3.0.6) moved; their diffs
   were read and no cell moves. `docs/comparison-sources.json` records what each diff contained.

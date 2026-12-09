@@ -24,7 +24,7 @@ export type Answer = { action: "accept" | "decline" | "cancel"; content?: Record
  * itself by calling the tool again with the answer. `asked` collects
  * every dialog's text, once per time the person is asked.
  */
-export async function connect(answer?: Answer, era: Era = defaultEra()) {
+export async function connect(answer?: Answer, era: Era = defaultEra(), elicitation?: Record<string, unknown>) {
   const make = () => {
     const server = new McpServer({ name: "mailwarden", version: "0.0.0" });
     registerTools(server);
@@ -34,7 +34,7 @@ export async function connect(answer?: Answer, era: Era = defaultEra()) {
   const client = new Client(
     { name: "test", version: "0.0.0" },
     {
-      ...(answer ? { capabilities: { elicitation: {} } } : {}),
+      ...(elicitation ? { capabilities: { elicitation } } : answer ? { capabilities: { elicitation: {} } } : {}),
       ...(era === "2026-07-28" ? { versionNegotiation: { mode: { pin: "2026-07-28" } } } : {}),
     },
   );

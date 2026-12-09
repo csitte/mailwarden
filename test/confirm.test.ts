@@ -183,6 +183,22 @@ describe.each(ERAS)("MAILWARDEN_CONFIRM on create_filter (%s)", (era) => {
     expect(created).toEqual([]);
   });
 
+  // OpenClaw without its MCP Apps host declares elicitation in URL mode only (read 9 December 2026).
+  it.each(["ask", "require"])(
+    "%s: a client that offers only URL-mode dialogs is refused, and told which switch gives it the form",
+    async (mode) => {
+      vi.stubEnv("MAILWARDEN_CONFIRM", mode);
+      const created = filterApi();
+      const { client } = await connect(undefined, era, { url: {} });
+      const res: any = await client.callTool({ name: "create_filter", arguments: filterArgs });
+      expect(res.isError).toBe(true);
+      const text = JSON.stringify(res.content);
+      expect(text).toMatch(/declined_by_user/);
+      expect(text).toMatch(/only URL-mode dialogs/);
+      expect(text).toMatch(/mcp.apps.enabled true/);
+      expect(created).toEqual([]);
+    },
+  );
 });
 
 describe.each(ERAS)("MAILWARDEN_CONFIRM on unsubscribe (%s)", (era) => {

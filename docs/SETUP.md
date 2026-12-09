@@ -236,6 +236,8 @@ claude mcp add mailwarden -- npx -y mailwarden
 }
 ```
 
+**OpenClaw** — see [OpenClaw](#openclaw) below.
+
 **Remote (Streamable HTTP)** — see the [README](../README.md#connect); for shared or
 remote deployments also read [Security & privacy](../README.md#security--privacy) and
 consider `MAILWARDEN_READONLY=1` and `MAILWARDEN_DOWNLOAD_DIR`.
@@ -258,6 +260,48 @@ every draft dialog and leaves the check to your review in Gmail (see the README,
 
 **Smoke test:** ask your assistant something like *"search my inbox for unread mail from
 the last 2 days"* — you should get real thread summaries back.
+
+### OpenClaw
+
+Written from OpenClaw's documentation and source, read on 9 December 2026; mailwarden has not yet
+run on an OpenClaw host. OpenClaw starts MCP servers on the host (outside its sandbox), as the user
+the gateway runs as. Do the steps below as that user.
+
+1. **Install globally** rather than through `npx`: `npm install -g mailwarden`. `openclaw mcp add`
+   starts the server once to list its tools and waits only a few seconds; a first `npx` download
+   takes longer and the server is then not saved.
+2. **Put `credentials.json` in `~/.mailwarden/`** of that user (steps 1–4 above), then authorize
+   without a browser on the host: `MAILWARDEN_TOKEN_PASSPHRASE=<passphrase> mailwarden --auth --manual`
+   (see [On a machine without a browser](#on-a-machine-without-a-browser)). A server usually has no
+   OS keystore; without the passphrase the token would be stored in plaintext.
+3. **Choose the tier.** OpenClaw's own security guide recommends a read-only reader agent for
+   untrusted content such as mail; `MAILWARDEN_TOOLS=read` is that. Add `manage` only for an agent
+   that is meant to archive, label or trash.
+4. **Register it**, with the gateway stopped (`add` and `probe` refuse while it runs):
+   ```bash
+   openclaw mcp add mailwarden --command mailwarden --env MAILWARDEN_TOOLS=read
+   openclaw mcp probe
+   ```
+   The server needs `MAILWARDEN_TOKEN_PASSPHRASE` at runtime as well. OpenClaw's `mcp doctor` warns
+   about a secret written literally into its configuration; keep the passphrase in the secret
+   mechanism its documentation describes.
+5. **Confirmation dialogs.** OpenClaw offers form dialogs only with its MCP Apps host, which is off
+   by default. Without it, every action that asks for a yes — under `MAILWARDEN_CONFIRM=ask` or
+   `require`, and in the `drafts` tier every draft that needs a dialog (a new recipient, a file) — is
+   refused, and the refusal says so. To get
+   the dialog:
+   ```bash
+   openclaw config set mcp.apps.enabled true --strict-json
+   ```
+   then restart the gateway. OpenClaw shows the question as a card answered in the same chat;
+   whether that card reaches a messaging channel such as Telegram, its documentation does not say.
+6. **Long calls.** OpenClaw ends a tool call after 60 seconds unless the server's `requestTimeoutMs`
+   says otherwise. A `bulk_modify` over thousands of threads, or a `search` that re-verifies many
+   candidates, can take longer; raise `requestTimeoutMs` for `mailwarden` (in milliseconds, e.g.
+   `300000`) if that is the work the agent is for.
+7. **Files.** `download_attachment` and `export_thread` write on the host, where the server runs; a
+   sandboxed agent sees its workspace under a different path and may not find the file there. Set
+   `MAILWARDEN_DOWNLOAD_DIR` to keep the writes in one folder you chose.
 
 ### A second machine
 

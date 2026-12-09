@@ -129,7 +129,14 @@ export function answersADialog(ctx: Pick<ServerContext, "mcpReq">): boolean {
  * protocol error for an input request the client did not declare (review of b9c4a2e).
  */
 export function requestCanShowForm(ctx: Pick<ServerContext, "mcpReq">): boolean {
-  const e = elicitationOf(ctx);
+  return elicitationCanShowForm(elicitationOf(ctx));
+}
+
+/**
+ * The same reading of a declared `elicitation` capability, wherever it came from: the request's
+ * envelope on 2026-07-28, `getClientCapabilities()` on 2025. Pure, so the modes are a unit test.
+ */
+export function elicitationCanShowForm(e: unknown): boolean {
   if (typeof e !== "object" || e === null) return false;
   const modes = Object.keys(e);
   return modes.length === 0 || modes.includes("form");

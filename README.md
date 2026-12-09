@@ -909,6 +909,12 @@ plus the OS-keystore binding for each platform it declares, pinned and hash-chec
 The one-time `npx -y mailwarden --auth` still applies
 (Node needed once for that) — the bundle reads the same `~/.mailwarden/` token.
 
+**OpenClaw** — `openclaw mcp add mailwarden --command mailwarden` after a global install, authorized
+on the host with `mailwarden --auth --manual`. Confirmation dialogs need OpenClaw's MCP Apps host
+(`mcp.apps.enabled`, off by default); without it every action that asks for a yes is refused, and
+the refusal names the switch. The steps, the tool-call timeout and the tier for a reader agent are in
+the [setup guide](https://github.com/csitte/mailwarden/blob/main/docs/SETUP.md#openclaw).
+
 **Smithery** — mailwarden is no longer listed. Smithery shut down its CLI, toolbox, gateway and
 accounts on 31 October 2026 and stays on only as a curated directory of verified servers
 ([announcement](https://smithery.ai/future)); mailwarden's former entry `csitte/mailwarden` answers
