@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out of reach for a plain Gmail account (no organization; External client), and leaves open whether
   a third-party-hosted model counts as such sharing, which Google has not said. The addendum itself is
   unchanged. Reported by csitte.at, which had re-read the page on 2026-12-05.
+- **`server.json` names the project homepage.** The MCP Registry entry now carries `websiteUrl`
+  (`https://www.csitte.at/mailwarden/`, the same page as `homepage` in `package.json`), so
+  directories that build their pages from the registry can link the project page and not only the
+  repository. Takes effect in the registry with the next release.
 
 ## [0.36.0] - 2026-12-05
 

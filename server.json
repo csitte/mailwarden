@@ -6,6 +6,7 @@
     "url": "https://github.com/csitte/mailwarden",
     "source": "github"
   },
+  "websiteUrl": "https://www.csitte.at/mailwarden/",
   "version": "0.36.0",
   "packages": [
     {
