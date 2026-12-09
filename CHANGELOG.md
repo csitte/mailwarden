@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   callback page does not load. `--manual` next to any other mode, or a near miss such as
   `--manual=1`, stops the start; with its input closed (no terminal to paste into) it stops at once
   instead of waiting out its ten minutes. Modelled on `gogcli`'s manual flow (read 9 December 2026).
+  Tried against Google the same day: a plain `--auth` in Windows Terminal, and a `--manual` consent
+  approved in a browser on a second machine with the address pasted back; both stored a refresh token.
 - **PKCE on every consent.** `--auth` now sends an S256 challenge (RFC 7636) and exchanges the code
   with its verifier, as Google recommends for installed apps on a loopback redirect. Until now the
   `state` check refused a callback this run had not started, but a code read off the real callback
