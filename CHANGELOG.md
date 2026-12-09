@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **README comparison: three columns read again on 9 December 2026.** `taylorwilsdon`
+  (`519111dd`, v2.10.0), `aaronsb` (`ce32119a`) and `klodr` (`6866c414`, v3.0.6) moved; their diffs
+  were read and no cell moves. `docs/comparison-sources.json` records what each diff contained.
 - **`undo_since` tells a change that is already back from one changed since.** A message that
   already shows the state from before a recorded change — undone by an earlier `undo_since`, or set
   back by hand — needs nothing and is now counted in the new `alreadyBack` field. Until now it was
