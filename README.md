@@ -799,6 +799,10 @@ First time setting up a Google OAuth app? Follow the **[step-by-step setup guide
    Gmail refuses to send with that token — see **Tokens that cannot send** above. If you authorized
    a version before 0.36.0, your token carries `gmail.modify` instead, which can send: it keeps
    working, and re-running `--auth` once replaces it.
+   **No browser on this machine** (a server, an SSH session, an agent host such as OpenClaw)? Run
+   `npx -y mailwarden --auth --manual`: it prints the address, you approve in a browser anywhere,
+   and paste back the address the browser ends on — see the
+   [setup guide](https://github.com/csitte/mailwarden/blob/main/docs/SETUP.md#on-a-machine-without-a-browser).
 4. **Verify the setup** any time with the built-in doctor:
    ```bash
    npx -y mailwarden --check

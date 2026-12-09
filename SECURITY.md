@@ -346,6 +346,14 @@ A backup, a synced folder, or another machine exposes `token.json`.
   the same account can need `--auth` again. The request is a plain HTTPS POST to Google's OAuth host,
   outside the Gmail client the egress guard wraps; the guard passes that host for token refresh
   anyway. No message quotes the token or Google's error description, only Google's error code.
+- **The authorization code during `--auth`.** The callback server binds to `127.0.0.1` only and
+  refuses a callback whose `state` is not the one this run sent (a code of someone else's choosing).
+  The request also carries a PKCE challenge (RFC 7636, S256; added after 0.36.0), and the code is exchanged
+  with its verifier, which never leaves the process: a program on the same machine that reads the
+  real callback first gets a code it cannot redeem, although a desktop client's secret sits readable
+  in `credentials.json`. `--auth --manual` (a browser on another machine; the redirect address is
+  pasted into the terminal) puts the pasted address through the same checks; a bare code without its
+  address is not accepted, because it carries no state.
 
 ### 6. Network attacker against the optional HTTP listener
 `--http` is opt-in and hardened:

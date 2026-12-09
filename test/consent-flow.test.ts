@@ -20,7 +20,7 @@ import type { AddressInfo } from "node:net";
  */
 
 const authUrls: string[] = [];
-const tokenCalls: Array<{ code: string; redirect_uri: string }> = [];
+const tokenCalls: Array<{ code: string; redirect_uri: string; codeVerifier?: string }> = [];
 let tokenResult: () => Promise<{ tokens: unknown }> = async () => ({
   tokens: { refresh_token: "r", access_token: "a" },
 });
@@ -33,7 +33,7 @@ vi.mock("google-auth-library", () => ({
       authUrls.push(u.toString());
       return u.toString();
     }
-    getToken(o: { code: string; redirect_uri: string }) {
+    getToken(o: { code: string; redirect_uri: string; codeVerifier?: string }) {
       tokenCalls.push(o);
       return tokenResult();
     }
@@ -41,6 +41,7 @@ vi.mock("google-auth-library", () => ({
 }));
 
 const { runConsentFlow } = await import("../src/consent.js");
+const crypto = await import("node:crypto");
 
 const originalCreate = http.createServer;
 
@@ -117,7 +118,9 @@ describe("runConsentFlow — the loopback callback server", () => {
     await expect(flow).resolves.toMatchObject({ refresh_token: "r" });
     // The code is exchanged against the same redirect_uri that was sent to Google, or Google
     // rejects the exchange.
-    expect(tokenCalls).toEqual([{ code: "the-code", redirect_uri: `http://127.0.0.1:${port}${path}` }]);
+    expect(tokenCalls).toEqual([
+      { code: "the-code", redirect_uri: `http://127.0.0.1:${port}${path}`, codeVerifier: expect.any(String) },
+    ]);
   });
 
   it("issues a fresh, high-entropy state per run and sends it to Google", async () => {
@@ -222,5 +225,189 @@ describe("runConsentFlow — the loopback callback server", () => {
     expect(u.searchParams.get("access_type")).toBe("offline");
     expect(u.searchParams.get("prompt")).toBe("consent");
     expect(u.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/gmail.readonly");
+  });
+});
+
+/** A terminal the test types into: `paste` hands a line to the flow, `stopped` says it let go. */
+function fakeTerminal() {
+  let handler: ((line: string) => void) | undefined;
+  let ended: (() => void) | undefined;
+  const t = {
+    stopped: false,
+    source: (on: (line: string) => void, onEnd: () => void) => {
+      handler = on;
+      ended = onEnd;
+      return () => {
+        t.stopped = true;
+      };
+    },
+    paste: (line: string) => handler!(line),
+    end: () => ended!(),
+    get attached() {
+      return handler !== undefined;
+    },
+  };
+  return t;
+}
+
+describe("runConsentFlow — PKCE", () => {
+  it("sends an S256 challenge and exchanges the code with the matching verifier", async () => {
+    let opened = "";
+    const flow = runConsentFlow({ ...base, timeoutMs: 5000, open: (u) => (opened = u) });
+    await vi.waitFor(() => expect(opened).not.toBe(""));
+    const u = new URL(opened);
+    const challenge = u.searchParams.get("code_challenge")!;
+    expect(u.searchParams.get("code_challenge_method")).toBe("S256");
+    const { state, port, path } = stateAndPort(opened);
+    await fetch(`http://127.0.0.1:${port}${path}?code=c&state=${state}`);
+    await flow;
+
+    const verifier = tokenCalls[0].codeVerifier!;
+    // RFC 7636: 43 to 128 characters, and the challenge is its SHA-256, base64url.
+    expect(verifier.length).toBeGreaterThanOrEqual(43);
+    expect(crypto.createHash("sha256").update(verifier).digest("base64url")).toBe(challenge);
+    // The verifier itself never went to the browser.
+    expect(opened).not.toContain(verifier);
+  });
+
+  it("uses a fresh pair on every run", async () => {
+    const challenges: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      let opened = "";
+      const flow = runConsentFlow({ ...base, timeoutMs: 300, open: (u) => (opened = u) });
+      await vi.waitFor(() => expect(opened).not.toBe(""));
+      challenges.push(new URL(opened).searchParams.get("code_challenge")!);
+      await expect(flow).rejects.toThrow();
+    }
+    expect(challenges[0]).not.toBe(challenges[1]);
+  });
+});
+
+describe("runConsentFlow — a pasted redirect (--auth --manual)", () => {
+  it("opens no browser, takes the pasted address and exchanges its code", async () => {
+    const term = fakeTerminal();
+    const open = vi.fn();
+    const flow = runConsentFlow({ ...base, manual: true, timeoutMs: 5000, open, lines: term.source });
+    await vi.waitFor(() => expect(term.attached).toBe(true));
+    const { state, port, path } = stateAndPort(authUrls[0]);
+
+    term.paste(`  "http://127.0.0.1:${port}${path}?code=pasted&state=${state}&scope=x"  `);
+    await expect(flow).resolves.toMatchObject({ refresh_token: "r" });
+    expect(open).not.toHaveBeenCalled();
+    expect(tokenCalls).toEqual([
+      { code: "pasted", redirect_uri: `http://127.0.0.1:${port}${path}`, codeVerifier: expect.any(String) },
+    ]);
+    expect(term.stopped).toBe(true);
+  });
+
+  it("refuses a pasted address with a foreign state, and exchanges nothing", async () => {
+    const term = fakeTerminal();
+    const flow = runConsentFlow({ ...base, manual: true, timeoutMs: 5000, lines: term.source });
+    await vi.waitFor(() => expect(term.attached).toBe(true));
+    const { port, path } = stateAndPort(authUrls[0]);
+    const settled = expect(flow).rejects.toThrow(/wrong state parameter/);
+    term.paste(`http://127.0.0.1:${port}${path}?code=attacker&state=not-the-state`);
+    await settled;
+    expect(tokenCalls).toEqual([]);
+  });
+
+  it("keeps waiting after a line that is not the address, and says what it wants", async () => {
+    const term = fakeTerminal();
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    const flow = runConsentFlow({ ...base, manual: true, timeoutMs: 5000, lines: term.source });
+    await vi.waitFor(() => expect(term.attached).toBe(true));
+    const { state, port, path } = stateAndPort(authUrls[0]);
+
+    term.paste("");
+    term.paste("4/0AbCdEf-just-the-code"); // a bare code carries no state: refused as input
+    term.paste(`http://127.0.0.1:${port}/favicon.ico`);
+    expect(tokenCalls).toEqual([]);
+    expect(said.mock.calls.flat().join("\n")).toMatch(/whole address/);
+
+    term.paste(`http://127.0.0.1:${port}${path}?code=late&state=${state}`);
+    await expect(flow).resolves.toBeTruthy();
+  });
+
+  it("ends the flow when the pasted address says the user declined", async () => {
+    const term = fakeTerminal();
+    const flow = runConsentFlow({ ...base, manual: true, timeoutMs: 5000, lines: term.source });
+    await vi.waitFor(() => expect(term.attached).toBe(true));
+    const { port, path } = stateAndPort(authUrls[0]);
+    const settled = expect(flow).rejects.toThrow(/declined at the consent screen/);
+    term.paste(`http://127.0.0.1:${port}${path}?error=access_denied`);
+    await settled;
+  });
+
+  it("still accepts the callback on the socket (ssh -L), and exchanges one code only", async () => {
+    const term = fakeTerminal();
+    const flow = runConsentFlow({ ...base, manual: true, timeoutMs: 5000, lines: term.source });
+    await vi.waitFor(() => expect(term.attached).toBe(true));
+    const { state, port, path } = stateAndPort(authUrls[0]);
+
+    await fetch(`http://127.0.0.1:${port}${path}?code=socket&state=${state}`);
+    term.paste(`http://127.0.0.1:${port}${path}?code=pasted&state=${state}`);
+    await flow;
+    expect(tokenCalls.map((c) => c.code)).toEqual(["socket"]);
+    expect(term.stopped).toBe(true);
+  });
+
+  it("lets go of the terminal when it times out", async () => {
+    const term = fakeTerminal();
+    const flow = runConsentFlow({ ...base, manual: true, timeoutMs: 200, lines: term.source });
+    await expect(flow).rejects.toThrow(/Timed out/);
+    expect(term.stopped).toBe(true);
+  });
+
+  it("a plain --auth on a terminal accepts a pasted address too, and still opens the browser", async () => {
+    const term = fakeTerminal();
+    let opened = "";
+    const flow = runConsentFlow({ ...base, timeoutMs: 5000, open: (u) => (opened = u), lines: term.source });
+    await vi.waitFor(() => expect(opened).not.toBe(""));
+    const { state, port, path } = stateAndPort(opened);
+    term.paste(`http://localhost:${port}${path}?code=p&state=${state}`);
+    await expect(flow).resolves.toBeTruthy();
+    expect(tokenCalls.map((c) => c.code)).toEqual(["p"]);
+  });
+});
+
+describe("runConsentFlow — review findings of 9 December 2026", () => {
+  it("--manual stops at once when the terminal's input is closed, instead of ten silent minutes", async () => {
+    const term = fakeTerminal();
+    const flow = runConsentFlow({ ...base, manual: true, timeoutMs: 5000, lines: term.source });
+    await vi.waitFor(() => expect(term.attached).toBe(true));
+    const settled = expect(flow).rejects.toThrow(/needs a terminal to paste/);
+    term.end();
+    await settled;
+    expect(tokenCalls).toEqual([]);
+  });
+
+  it("a plain --auth keeps waiting for its browser when stdin closes", async () => {
+    const term = fakeTerminal();
+    let opened = "";
+    const flow = runConsentFlow({ ...base, timeoutMs: 5000, open: (u) => (opened = u), lines: term.source });
+    await vi.waitFor(() => expect(opened).not.toBe(""));
+    term.end();
+    const { state, port, path } = stateAndPort(opened);
+    await fetch(`http://127.0.0.1:${port}${path}?code=c&state=${state}`);
+    await expect(flow).resolves.toBeTruthy();
+  });
+
+  it("a bad callback while a code is being exchanged does not throw the token away", async () => {
+    let release!: () => void;
+    tokenResult = () =>
+      new Promise((resolve) => {
+        release = () => resolve({ tokens: { refresh_token: "r", access_token: "a" } });
+      });
+    const term = fakeTerminal();
+    const flow = runConsentFlow({ ...base, manual: true, timeoutMs: 5000, lines: term.source });
+    await vi.waitFor(() => expect(term.attached).toBe(true));
+    const { state, port, path } = stateAndPort(authUrls[0]);
+
+    term.paste(`http://127.0.0.1:${port}${path}?code=pasted&state=${state}`);
+    await vi.waitFor(() => expect(tokenCalls).toHaveLength(1));
+    const res = await fetch(`http://127.0.0.1:${port}${path}?code=x&state=not-the-state`);
+    expect(res.status).toBe(400);
+    release();
+    await expect(flow).resolves.toMatchObject({ refresh_token: "r" });
   });
 });

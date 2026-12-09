@@ -203,3 +203,22 @@ export function demoRequested(args: string[]): boolean {
   }
   return true;
 }
+
+/**
+ * Whether `--auth --manual` asks for the consent without a local browser: print the address, wait
+ * for the redirect to be pasted back (src/consent.ts). Only `--auth` has a consent, so next to any
+ * other mode the flag is refused rather than ignored — a server started with it would run as if it
+ * had not been given, and whoever typed it would believe something it does not do. A near miss
+ * (`--manual=1`, `-manual`) is refused for the same reason.
+ */
+export function manualRequested(args: string[], mode: CliMode): boolean {
+  const nearMiss = args.find((a) => a !== "--manual" && /^-+manual/i.test(a));
+  if (nearMiss !== undefined) {
+    throw new CliError(`Unknown argument '${nearMiss}'. For a consent without a local browser write \`--auth --manual\`.`);
+  }
+  if (!args.includes("--manual")) return false;
+  if (mode !== "auth") {
+    throw new CliError("`--manual` belongs to `--auth` (a consent without a local browser): `mailwarden --auth --manual`.");
+  }
+  return true;
+}

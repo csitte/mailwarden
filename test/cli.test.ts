@@ -5,6 +5,7 @@ import {
   debugEnabled,
   findStrayPositional,
   helpFooter,
+  manualRequested,
   REPO_URL,
   readAccountArg,
   resolveMode,
@@ -164,6 +165,33 @@ describe("helpFooter", () => {
     for (const state of ["ok", "problem"] as const) {
       expect(helpFooter(state)).toContain(`${REPO_URL}#readme`);
       expect(helpFooter(state)).not.toContain("\n");
+    }
+  });
+});
+
+describe("manualRequested — `--auth --manual`", () => {
+  it("is off unless given, and on next to --auth", () => {
+    expect(manualRequested(["--auth"], "auth")).toBe(false);
+    expect(manualRequested(["--auth", "--manual"], "auth")).toBe(true);
+    expect(manualRequested(["--auth", "--manual", "--account", "work"], "auth")).toBe(true);
+  });
+
+  it("is refused next to any other mode, rather than silently ignored", () => {
+    for (const [args, mode] of [
+      [["--manual"], "serve"],
+      [["--http", "--manual"], "http"],
+      [["--check", "--manual"], "check"],
+      [["--revoke", "--manual"], "revoke"],
+      [["--sweep", "--manual"], "sweep"],
+    ] as const) {
+      expect(() => manualRequested([...args], mode)).toThrow(CliError);
+      expect(() => manualRequested([...args], mode)).toThrow(/belongs to `--auth`/);
+    }
+  });
+
+  it("refuses a near miss instead of running a consent that opens a browser", () => {
+    for (const miss of ["--manual=1", "-manual", "--Manual", "--manual-auth"]) {
+      expect(() => manualRequested(["--auth", miss], "auth")).toThrow(/Unknown argument/);
     }
   });
 });

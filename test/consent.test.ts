@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { parseCallback, resolveRedirect, listenPortFor, browserCommand } from "../src/consent.js";
+import { parseCallback, resolveRedirect, listenPortFor, browserCommand, parsePastedRedirect, pkcePair } from "../src/consent.js";
+import crypto from "node:crypto";
 import { checkCredentials } from "../src/auth.js";
 
 const STATE = "s".repeat(43); // the shape crypto.randomBytes(32).toString("base64url") produces
@@ -208,5 +209,77 @@ describe("checkCredentials — redirect URI validation (was local-auth's job)", 
     expect((checkCredentials(raw, P) as { message: string }).message).toMatch(
       /client_id or client_secret/,
     );
+  });
+});
+
+describe("parsePastedRedirect — an address pasted into the terminal", () => {
+  const expect_ = { path: "/oauth2callback", state: "S".repeat(43) };
+  const good = `http://127.0.0.1:53111/oauth2callback?state=${expect_.state}&code=4/0Ab&scope=x`;
+
+  it("takes the whole address and returns its code", () => {
+    expect(parsePastedRedirect(good, expect_)).toEqual({ kind: "code", code: "4/0Ab" });
+  });
+
+  it("strips the quotes and angle brackets a terminal or a chat may add", () => {
+    for (const wrapped of [`"${good}"`, `'${good}'`, `<${good}>`, `   ${good}\t`]) {
+      expect(parsePastedRedirect(wrapped, expect_)).toEqual({ kind: "code", code: "4/0Ab" });
+    }
+  });
+
+  it("accepts localhost as well as 127.0.0.1 — the state, not the host, proves the origin", () => {
+    expect(parsePastedRedirect(good.replace("127.0.0.1", "localhost"), expect_)).toMatchObject({ kind: "code" });
+  });
+
+  it("ignores a blank line", () => {
+    expect(parsePastedRedirect("   ", expect_)).toBeNull();
+  });
+
+  it("refuses a bare code as input: it carries no state", () => {
+    const v = parsePastedRedirect("4/0AbCdEfGh", expect_);
+    expect(v).toMatchObject({ kind: "hint" });
+    expect((v as { message: string }).message).toMatch(/whole address/);
+  });
+
+  it("hints, without ending the flow, at an address that is not the callback", () => {
+    for (const other of [
+      "http://127.0.0.1:53111/favicon.ico",
+      "http://127.0.0.1:53111/oauth2callback",
+      "ftp://127.0.0.1/oauth2callback?code=x&state=y",
+      "javascript:alert(1)",
+    ]) {
+      expect(parsePastedRedirect(other, expect_)).toMatchObject({ kind: "hint" });
+    }
+  });
+
+  it("ends the flow on a foreign state, before the code is looked at", () => {
+    expect(
+      parsePastedRedirect("http://127.0.0.1:1/oauth2callback?code=attacker&state=other", expect_),
+    ).toEqual({ kind: "fail", reason: expect.stringMatching(/wrong state parameter/) });
+  });
+
+  it("ends the flow when the address says the user declined", () => {
+    expect(parsePastedRedirect("http://127.0.0.1:1/oauth2callback?error=access_denied", expect_)).toEqual({
+      kind: "fail",
+      reason: expect.stringMatching(/declined/),
+    });
+  });
+
+  it("ends the flow on the right state with no code", () => {
+    expect(
+      parsePastedRedirect(`http://127.0.0.1:1/oauth2callback?state=${expect_.state}`, expect_),
+    ).toMatchObject({ kind: "fail" });
+  });
+});
+
+describe("pkcePair — RFC 7636 S256", () => {
+  it("makes a verifier of 43 base64url characters and its SHA-256 as the challenge", () => {
+    const { verifier, challenge } = pkcePair();
+    expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(challenge).toBe(crypto.createHash("sha256").update(verifier).digest("base64url"));
+    expect(challenge).not.toBe(verifier);
+  });
+
+  it("never repeats", () => {
+    expect(pkcePair().verifier).not.toBe(pkcePair().verifier);
   });
 });

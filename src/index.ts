@@ -23,6 +23,7 @@ import {
   CliError,
   debugEnabled,
   demoRequested,
+  manualRequested,
   findStrayPositional,
   helpFooter,
   readAccountArg,
@@ -113,6 +114,8 @@ async function main(): Promise<void> {
   if (accountArg !== undefined) process.env.MAILWARDEN_ACCOUNT = accountArg;
 
   const mode = resolveMode(args);
+  // Refused next to any mode but `--auth`, so it is read before `--demo` and `--check` take over.
+  const manual = manualRequested(args, mode);
 
   // `--demo`: an invented mailbox in memory instead of Google. Decided before anything reads a
   // token, so a demo run never opens one; `demoRequested` refuses `--account` and every mode that
@@ -161,7 +164,7 @@ async function main(): Promise<void> {
     // `--force` deliberately replaces a token that belongs to a DIFFERENT mailbox. Without it,
     // that case aborts before anything is written (auth.ts, tokenOverwriteVerdict).
     const force = args.includes("--force");
-    const client = await getAuth(true, { force });
+    const client = await getAuth(true, { force, manual });
     // Prove the credential works end-to-end before declaring success — catches a
     // consent that completed but can't actually call Gmail (wrong scope, etc.).
     try {

@@ -84,9 +84,7 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
 1. **OpenClaw.** The Gmail skills on ClawHub that we checked all send (`steipete/gog`,
    `byungkyu/gmail`, `hith3sh/gmail-email`), and a search found none without a send path, while OpenClaw's own security guide recommends a read-only reader
    agent for mail. Four parts:
-   - **Consent without a browser on the host.** `--auth` waits for Google's redirect on 127.0.0.1,
-     which a headless OpenClaw host cannot open. A mode that prints the URL and takes the redirect URL
-     back on stdin, or a fixed port for `ssh -L`; `docs/SETUP.md` says nothing about either today.
+   - **Consent without a browser on the host.** Built, unreleased: `--auth --manual` (see item 6).
    - **A refusal that names the fix.** OpenClaw offers form dialogs only with `mcp.apps.enabled`
      (off by default) and advertises URL-mode elicitation otherwise; mailwarden then refuses every
      action that needs a confirmation, as it should, but the message does not say what to switch on.
@@ -107,13 +105,18 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
 
 Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungkyu/gmail` skill:
 
-5. **PKCE on `--auth`.** `src/consent.ts` checks `state` but sends no `code_challenge`; Google
-   recommends PKCE (S256) for installed apps on a loopback redirect. `gogcli` uses it on every flow.
-6. **The headless consent of item 1, modelled on `gogcli`.** Its `--manual` mode prints the URL and
-   takes the redirect URL that failed to load (state checked, code exchanged with the verifier); its
-   `--remote --step 1/2` keeps the PKCE state in a 0600 file valid for ten minutes and prints the
-   exact second command; afterwards it refuses a consent given by a different account than the one
-   requested (`internal/cmd/manual_state.go`, `oauth_flow_manual.go`, `auth_add.go`).
+5. **PKCE on `--auth`.** Built, unreleased: an S256 challenge on every consent, the code exchanged
+   with its verifier (`src/consent.ts`).
+6. **The headless consent of item 1, modelled on `gogcli`.** Its `--manual` mode is built,
+   unreleased, as `--auth --manual`: the run prints the address and takes the pasted redirect
+   address through the same path, state and code checks as a callback on the socket. Not built:
+   `gogcli`'s `--remote --step 1/2`, which keeps the PKCE state in a 0600 file for ten minutes and
+   prints the second command, so that a non-interactive caller (an agent running the command) can
+   split the consent in two (`internal/cmd/manual_state.go`, `oauth_flow_manual.go`). Wanted only if
+   an agent host has to run `--auth` itself; a person in an SSH session does not need it. Also not
+   built: `gogcli`'s check that the account which consented is the one requested. Here `--auth`
+   refuses only to overwrite a token that belongs to a different mailbox; with no token file yet,
+   any account is accepted (`--account` names a file, not an address).
 7. **A fence the content cannot guess.** `gogcli --wrap-untrusted` marks each content field with a
    random id per call and neutralises chat-template tokens (`<|im_start|>`, `[INST]`) inside it
    (`internal/outfmt/untrusted.go`). Our fence has a fixed tag (a literal one inside is defanged).

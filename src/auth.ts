@@ -917,7 +917,10 @@ let cachedClient: OAuth2Client | null = null;
  * - interactive=false (server runtime): loads the stored refresh token, else throws.
  * - interactive=true (`mailwarden --auth`): runs the browser consent flow once and stores it.
  */
-export async function getAuth(interactive = false, opts: { force?: boolean } = {}): Promise<OAuth2Client> {
+export async function getAuth(
+  interactive = false,
+  opts: { force?: boolean; manual?: boolean } = {},
+): Promise<OAuth2Client> {
   if (!interactive) {
     if (cachedClient) return cachedClient;
     // Server runtime: reuse the stored refresh token, or tell the user to run --auth.
@@ -981,6 +984,7 @@ export async function getAuth(interactive = false, opts: { force?: boolean } = {
     registeredRedirect: cred.redirect_uri,
     kind: cred.kind,
     scopes,
+    manual: opts.manual === true,
   });
   // Guarded from the moment it exists, so even the probe/persist steps of `--auth`
   // run behind the same egress checkpoint the server does.

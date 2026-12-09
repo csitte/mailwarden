@@ -165,6 +165,35 @@ it keeps, and you never have to do this again on this machine.
 > account up when you also set `MAILWARDEN_ACCOUNT=work` in its environment** — the `--account` flag
 > alone affects the `--auth` run, not the running server. See *Multiple accounts* in the README.
 
+### On a machine without a browser
+
+A server, a session over SSH, an agent host such as OpenClaw: `--auth` cannot open a browser there,
+and a browser elsewhere cannot reach the machine's `127.0.0.1`. Use `--manual`:
+
+```bash
+npx -y mailwarden --auth --manual
+```
+
+1. It prints an address. Open it in a browser on any machine, sign in and approve.
+2. Google then sends that browser to `http://localhost:<port>/?state=…&code=…` (or `127.0.0.1`,
+   whichever your `credentials.json` registers). On another machine the page does not load — that
+   is expected.
+3. Copy the **whole address** from the address bar, paste it into the terminal and press Enter.
+
+mailwarden checks the pasted address exactly as a callback that reached it directly: the path, the
+`state` it sent (so an address from someone else's consent is refused), and then exchanges the code
+with the PKCE verifier only this run holds. A bare code is not accepted; it carries no state. The
+address is valid for one use and the run waits up to ten minutes. The local callback still works
+alongside, so a port forwarded with `ssh -L <port>:127.0.0.1:<port>` to the port in the printed
+address completes the run too, if you set it up in time. `--manual` needs an interactive terminal:
+with its input closed (`< /dev/null`, a command run by an agent) it stops at once and says so.
+
+A plain `--auth` on a terminal accepts a pasted address as well, for the case where the browser is
+local but the page after approving does not load.
+
+On a machine without an OS keystore (most servers), set `MAILWARDEN_TOKEN_PASSPHRASE` before
+authorizing, or the token is stored in plaintext; see the note above.
+
 ### Verify it worked
 
 ```bash

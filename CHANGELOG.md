@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`--auth --manual`: authorize on a machine without a browser.** A server, an SSH session or an
+  agent host such as OpenClaw can now be authorized from a browser anywhere: the run prints the
+  consent address, and the address the browser ends on after approving (which does not load there)
+  is pasted back into the terminal. The pasted address goes through the same checks as a callback on
+  the socket — path, then `state`, then the code; a bare code is refused because it carries no state.
+  The loopback callback stays open alongside, so a port forwarded with `ssh -L` completes the run
+  too. A plain `--auth` on a terminal accepts a pasted address as well, for a local browser whose
+  callback page does not load. `--manual` next to any other mode, or a near miss such as
+  `--manual=1`, stops the start; with its input closed (no terminal to paste into) it stops at once
+  instead of waiting out its ten minutes. Modelled on `gogcli`'s manual flow (read 9 December 2026).
+- **PKCE on every consent.** `--auth` now sends an S256 challenge (RFC 7636) and exchanges the code
+  with its verifier, as Google recommends for installed apps on a loopback redirect. Until now the
+  `state` check refused a callback this run had not started, but a code read off the real callback
+  by another program on the same machine could have been redeemed with the client secret from
+  `credentials.json`; without the verifier it cannot.
+
 ### Changed
 - **README comparison: three columns read again on 9 December 2026.** `taylorwilsdon`
   (`519111dd`, v2.10.0), `aaronsb` (`ce32119a`) and `klodr` (`6866c414`, v3.0.6) moved; their diffs
