@@ -105,6 +105,27 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
 4. **Measure `gmail.send.self`.** Google's `send_message` reference names it; the scope list does
    not. `scripts/probe-scopes.mjs` can say what it permits. Low value: no tier would use it.
 
+Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungkyu/gmail` skill:
+
+5. **PKCE on `--auth`.** `src/consent.ts` checks `state` but sends no `code_challenge`; Google
+   recommends PKCE (S256) for installed apps on a loopback redirect. `gogcli` uses it on every flow.
+6. **The headless consent of item 1, modelled on `gogcli`.** Its `--manual` mode prints the URL and
+   takes the redirect URL that failed to load (state checked, code exchanged with the verifier); its
+   `--remote --step 1/2` keeps the PKCE state in a 0600 file valid for ten minutes and prints the
+   exact second command; afterwards it refuses a consent given by a different account than the one
+   requested (`internal/cmd/manual_state.go`, `oauth_flow_manual.go`, `auth_add.go`).
+7. **A fence the content cannot guess.** `gogcli --wrap-untrusted` marks each content field with a
+   random id per call and neutralises chat-template tokens (`<|im_start|>`, `[INST]`) inside it
+   (`internal/outfmt/untrusted.go`). Our fence has a fixed tag (a literal one inside is defanged).
+   Worth weighing whether a per-call nonce adds anything on top.
+8. **Measure `gogcli`'s label lifting.** It moves system labels from the query into `labelIds`
+   before searching (`gmail_search_labels.go`). Whether that avoids the thread read-state drift
+   `search` re-verifies against is unmeasured; `scripts/probe-reverify.mjs` could say.
+9. **Onboarding.** `byungkyu/gmail` (40,000 downloads) needs no Google Cloud project, because the
+   vendor's own verified app holds every user's token and all mail passes its gateway. That is the
+   price we will not pay, but the first steps can be shorter: `--demo` first, a guided setup with
+   direct Cloud Console links, a tier choice at `--auth`.
+
 Shipped: MCP SDK v2 / spec 2026-07-28 (step 1 in 0.32.0, step 2 in 0.35.0, see
 [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)).
 
