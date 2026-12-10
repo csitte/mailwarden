@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `credentials.json`; without the verifier it cannot.
 
 ### Changed
+- **Long calls stop at a time budget and report what they left.** `bulk_modify`, `undo_bulk_modify`,
+  the sweep of `create_filter` and `bulk_unsubscribe` start no new step after `MAILWARDEN_CALL_BUDGET`
+  seconds (new, default 45, from 10 to 3600; a wrong value stops the start), so a client that ends a
+  tool call after a minute (OpenClaw) no longer loses the answer of one that did its work. A step
+  already under way, such as one quota wait of about 20 seconds, can still carry a call past it. A label write
+  chunk left over is in `failed` as not attempted; threads `verify` did not read back are counted in
+  the new `verified.notReadInTime` and their messages are `unverifiable`; an `undo:true` call whose
+  prior state was not read in time writes nothing. `bulk_unsubscribe` had its own 60-second budget;
+  it now uses this one, 45 seconds unless set.
 - **README and SECURITY.md: a server that sends drafts by id skips the reading.**
   `taylorwilsdon/google_workspace_mcp` sends any stored draft by id since v2.10.0, `klodr/gmail-mcp`
   has `send_draft`; beside the `drafts` tier on the same mailbox, keep their Gmail below send. Named

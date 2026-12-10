@@ -25,6 +25,7 @@
  *    every hop (including redirects) must resolve exclusively to public addresses.
  */
 import { lookup as dnsLookup } from "node:dns/promises";
+import { DEFAULT_CALL_BUDGET_SECONDS } from "./budget.js";
 import { ToolError } from "./cli.js";
 import { parseSender } from "./digest.js";
 import { isThrottled, type Gmail, type ThreadSummary } from "./gmail.js";
@@ -1193,9 +1194,11 @@ const NOT_APPROVED =
  * Wall-clock budget for a whole bulk call. The single-thread path allows 10s, and
  * 25 of those in series would be over four minutes — long past the point where the
  * client gives up and the caller loses the outcomes of the threads that DID succeed.
- * Same reasoning as the one budget spanning a redirect chain, one level up.
+ * Same reasoning as the one budget spanning a redirect chain, one level up. The tool passes the
+ * server's call budget (`MAILWARDEN_CALL_BUDGET`, src/budget.ts); this is the same default for a
+ * direct caller.
  */
-const BULK_BUDGET_MS = 60_000;
+const BULK_BUDGET_MS = DEFAULT_CALL_BUDGET_SECONDS * 1000;
 
 /**
  * Unsubscribe from several threads in one call.

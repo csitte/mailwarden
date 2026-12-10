@@ -16,6 +16,7 @@ import { canCarryColor, labelColorHint, type LabelColor } from "./labels.js";
 import { summarizeHistory, type HistorySummary, type RawHistoryRecord } from "./history.js";
 import { buildUndo, UNDO_LIMIT, type UndoPlan } from "./undo.js";
 import { recorder } from "./journal.js";
+import { passed, type Deadline } from "./budget.js";
 import type { ThreadTail } from "./followups.js";
 import { renderThread, type ExportFormat } from "./export.js";
 import { hiddenTextLength, linksOf, type MailLink } from "./html.js";
@@ -262,6 +263,11 @@ export interface VerifiedBatchModify {
   notApplied: string[];
   /** Submitted ids whose end state could not be read at all (thread gone, or the re-read failed). */
   unverifiable: string[];
+  /**
+   * Threads not read back because the call's time budget ran out first (`MAILWARDEN_CALL_BUDGET`).
+   * Their messages are in `unverifiable`. Absent when every thread was read or tried.
+   */
+  notReadInTime?: number;
 }
 
 /** Outcome of a chunked batch-modify — partial success is reported, not hidden. */
@@ -648,6 +654,14 @@ export async function withBackoff<T>(
       }
     }
   }
+}
+
+/** The `failed` entry for a write chunk the call's time budget left no time for. */
+export function notAttemptedInTime(until: Deadline): string {
+  return (
+    `Not attempted: this call's time budget (${until.budgetMs / 1000} s, MAILWARDEN_CALL_BUDGET) ran out first, ` +
+    "so these messages were not changed. Repeating a label change on a message that already has it changes nothing."
+  );
 }
 
 /** Read a part header value (case-insensitive name match). */
@@ -1694,14 +1708,36 @@ export class Gmail {
        * journal reads the same threads before the write, with or without `verify`.
        */
       verifyThreads?: string[];
+      /**
+       * When the call stops: a write chunk not yet started is reported in `failed` as not
+       * attempted, the read-back of `verify` stops and leaves the rest `unverifiable`, and an
+       * undo whose prior state was not read in time writes nothing.
+       */
+      until?: Deadline;
     } = {},
   ): Promise<BatchModifyResult> {
     // Read BEFORE the first write — and before resolving labels, which creates any unknown
     // name in `add`: an undo that cannot be built must leave the mailbox exactly as it was,
     // labels included. Live labels, not the index — this is the state being restored.
-    const before = opts.undo
-      ? await this.readLabelsBack([...new Set(refs.map((r) => r.threadId))])
+    const beforeRead = opts.undo
+      ? await this.readLabelsUntil([...new Set(refs.map((r) => r.threadId))], opts.until)
       : undefined;
+    if (beforeRead && beforeRead.notReadInTime > 0) {
+      throw new ToolError(
+        "upstream_unavailable",
+        `An undo was requested, and this call's time budget (${opts.until!.budgetMs / 1000} s, MAILWARDEN_CALL_BUDGET) ran out before the labels of ${beforeRead.notReadInTime} threads were read, so nothing was written. Lower maxMessages, or run without undo.`,
+      );
+    }
+    const before = beforeRead?.labels;
+    // Out of time before the first write (a long listing or cross-check before this call): write
+    // nothing, and spend no more time on the journal's read or on creating a label nothing gets.
+    if (passed(opts.until)) {
+      const failed: BatchModifyResult["failed"] = [];
+      for (let i = 0; i < refs.length; i += Gmail.BATCH_MODIFY_CHUNK) {
+        failed.push({ messageIds: refs.slice(i, i + Gmail.BATCH_MODIFY_CHUNK).map((r) => r.id), error: notAttemptedInTime(opts.until!) });
+      }
+      return { submittedMessages: 0, submittedThreads: [], failed };
+    }
     // An undo was asked for, so a change without one is not what the caller wanted: if any
     // message's prior state could not be read (out of quota, thread gone), write nothing.
     const unread = before ? refs.filter((r) => !before.has(r.id)).length : 0;
@@ -1728,6 +1764,10 @@ export class Gmail {
     const failed: BatchModifyResult["failed"] = [];
     for (let i = 0; i < refs.length; i += Gmail.BATCH_MODIFY_CHUNK) {
       const chunk = refs.slice(i, i + Gmail.BATCH_MODIFY_CHUNK);
+      if (passed(opts.until)) {
+        failed.push({ messageIds: chunk.map((r) => r.id), error: notAttemptedInTime(opts.until!) });
+        continue;
+      }
       try {
         await this.req(() =>
           this.api.users.messages.batchModify({
@@ -1752,12 +1792,11 @@ export class Gmail {
       failed,
     };
     if (opts.verify && submittedIds.length > 0) {
-      result.verified = classifyBatchModify(
-        submittedIds,
-        await this.readLabelsBack(opts.verifyThreads ?? [...submittedThreads]),
-        addLabelIds,
-        removeLabelIds,
-      );
+      const read = await this.readLabelsUntil(opts.verifyThreads ?? [...submittedThreads], opts.until);
+      result.verified = {
+        ...classifyBatchModify(submittedIds, read.labels, addLabelIds, removeLabelIds),
+        ...(read.notReadInTime > 0 ? { notReadInTime: read.notReadInTime } : {}),
+      };
     }
     if (rec && journalBefore) {
       const submitted = new Set(submittedIds);
@@ -1786,6 +1825,17 @@ export class Gmail {
     return this.readLabelsBack(threadIds, threadOf);
   }
 
+  /** As `readLabels`, stopping at `until`: the threads left unread for time are counted. */
+  async readLabelsUntil(
+    threadIds: string[],
+    until: Deadline | undefined,
+    threadOf?: Map<string, string>,
+  ): Promise<{ labels: Map<string, string[]>; notReadInTime: number }> {
+    let notReadInTime = 0;
+    const labels = await this.readLabelsBack(threadIds, threadOf, until, (left) => (notReadInTime = left));
+    return { labels, notReadInTime };
+  }
+
   /**
    * Read every message's labels back for the given threads, as `messageId -> labelIds`.
    *
@@ -1800,9 +1850,19 @@ export class Gmail {
    * messages in `unverifiable`: not knowing an outcome and knowing a bad one are
    * different answers, and only one of them justifies a retry.
    */
-  private async readLabelsBack(threadIds: string[], threadOf?: Map<string, string>): Promise<Map<string, string[]>> {
+  private async readLabelsBack(
+    threadIds: string[],
+    threadOf?: Map<string, string>,
+    until?: Deadline,
+    outOfTime?: (left: number) => void,
+  ): Promise<Map<string, string[]>> {
     const out = new Map<string, string[]>();
     for (let i = 0; i < threadIds.length; i += GET_CONCURRENCY) {
+      // Out of time: the threads not read land in `unverifiable`, and the count says why.
+      if (passed(until)) {
+        outOfTime?.(threadIds.length - i);
+        break;
+      }
       const chunk = threadIds.slice(i, i + GET_CONCURRENCY);
       const settled = await Promise.allSettled(
         chunk.map((id) =>

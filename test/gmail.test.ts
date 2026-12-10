@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { deadlineIn } from "../src/budget.js";
 import type { gmail_v1 } from "@googleapis/gmail";
 import { parseSender } from "../src/digest.js";
 import fs from "node:fs/promises";
@@ -2261,6 +2262,111 @@ describe("Gmail.listMessageRefs / batchModifyMessages", () => {
     expect(res.verified).toEqual({ applied: 2, notApplied: ["m3"], unverifiable: [] });
     // One read per THREAD, not per message — three messages, two gets.
     expect(getCalls.sort()).toEqual(["t1", "t2"]);
+  });
+
+  // A client that gives up after its timeout loses the whole answer (OpenClaw: 60 s). The call
+  // stops at its budget instead and says what it left, so a re-run can finish the job.
+  describe("within the call's time budget", () => {
+    /** A clock that moves `step` ms on every API call, and the API it watches. */
+    function timed(step: number, threadsGet?: (id: string) => any) {
+      let t = 0;
+      const writes: string[][] = [];
+      const reads: string[] = [];
+      const api: any = {
+        users: {
+          labels: { list: async () => ({ data: { labels: [] } }) },
+          messages: {
+            batchModify: async (req: any) => {
+              t += step;
+              writes.push(req.requestBody.ids);
+              return {};
+            },
+          },
+          threads: {
+            get: async (req: any) => {
+              t += step;
+              reads.push(req.id);
+              return threadsGet ? threadsGet(req.id) : { data: { messages: [{ id: req.id.replace(/^t/, "m"), labelIds: ["Label_x"] }] } };
+            },
+          },
+        },
+      };
+      return { gmail: new Gmail(api as gmail_v1.Gmail), writes, reads, clock: () => t };
+    }
+    const refsN = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `m${i}`, threadId: `t${i}` }));
+
+    it("a write chunk the budget left no time for is reported as not attempted, not dropped", async () => {
+      const { gmail, writes, clock } = timed(30_000);
+      const res = await gmail.batchModifyMessages(refsN(2500), ["Label_x"], [], { until: deadlineIn(45_000, clock) });
+      // Chunk 1 at t=0, chunk 2 at t=30 s; at t=60 s the budget is spent and chunk 3 waits.
+      expect(writes.map((w) => w.length)).toEqual([1000, 1000]);
+      expect(res.submittedMessages).toBe(2000);
+      expect(res.failed).toHaveLength(1);
+      expect(res.failed[0].messageIds).toHaveLength(500);
+      expect(res.failed[0].messageIds[0]).toBe("m2000");
+      expect(res.failed[0].error).toMatch(/Not attempted: this call's time budget \(45 s, MAILWARDEN_CALL_BUDGET\)/);
+      // Says what happened, not which call to repeat: the sweep of create_filter repeats through
+      // bulk_modify, and a write with a previewToken cannot be repeated as it was.
+      expect(res.failed[0].error).toMatch(/these messages were not changed/);
+      expect(res.failed[0].error).not.toMatch(/same call/);
+    });
+
+    it("verify stops reading at the budget: the rest is unverifiable, and counted", async () => {
+      const { gmail, reads, clock } = timed(1_000);
+      const res = await gmail.batchModifyMessages(
+        refsN(40),
+        [],
+        ["INBOX"],
+        { verify: true, until: deadlineIn(3_500, clock) },
+      );
+      // The write took 1 s; reads go in rounds of 8, each round at most one second on this clock.
+      expect(res.submittedMessages).toBe(40);
+      expect(res.verified!.applied + res.verified!.notApplied.length).toBe(reads.length);
+      expect(res.verified!.unverifiable).toHaveLength(40 - reads.length);
+      expect(res.verified!.notReadInTime).toBe(40 - reads.length);
+      expect(reads.length).toBeGreaterThan(0);
+      expect(reads.length).toBeLessThan(40);
+    });
+
+    it("no notReadInTime when every thread was read in time", async () => {
+      const { gmail, clock } = timed(1);
+      const res = await gmail.batchModifyMessages(refsN(20), ["Label_x"], [], { verify: true, until: deadlineIn(45_000, clock) });
+      expect(res.verified).toEqual({ applied: 20, notApplied: [], unverifiable: [] });
+    });
+
+    it("an undo whose prior state was not read in time writes nothing", async () => {
+      const { gmail, writes, clock } = timed(1_000);
+      await expect(
+        gmail.batchModifyMessages(refsN(40), ["Label_x"], [], { undo: true, until: deadlineIn(2_500, clock) }),
+      ).rejects.toThrow(/time budget \(2\.5 s, MAILWARDEN_CALL_BUDGET\) ran out before the labels of \d+ threads were read, so nothing was written/);
+      expect(writes).toEqual([]);
+    });
+
+    // Review of the budget change: a budget spent before the call (a long listing) used to still
+    // create a label named in `add` that no message then got.
+    it("out of time before the first write: nothing written, no label created, nothing read", async () => {
+      const created: string[] = [];
+      const calls: string[] = [];
+      const api: any = {
+        users: {
+          labels: {
+            list: async () => (calls.push("labels.list"), { data: { labels: [] } }),
+            create: async (req: any) => (created.push(req.requestBody.name), { data: { id: "Label_new", name: req.requestBody.name } }),
+          },
+          messages: { batchModify: async () => (calls.push("batchModify"), {}) },
+          threads: { get: async () => (calls.push("threads.get"), { data: { messages: [] } }) },
+        },
+      };
+      const gmail = new Gmail(api as gmail_v1.Gmail);
+      const spent = deadlineIn(1_000, () => 5_000);
+      spent.at = 0;
+      const res = await gmail.batchModifyMessages(refsN(1500), ["Brand new"], [], { verify: true, until: spent });
+      expect(created).toEqual([]);
+      expect(calls).toEqual([]);
+      expect(res.submittedMessages).toBe(0);
+      expect(res.failed.map((f) => f.messageIds.length)).toEqual([1000, 500]);
+      expect(res.failed[0].error).toMatch(/Not attempted[\s\S]*were not changed/);
+    });
   });
 
   it("verify uses threads.get (the allowed endpoint), format minimal", async () => {

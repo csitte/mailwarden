@@ -460,6 +460,52 @@ describe("tool results — structured content + fenced text", () => {
     expect(errorBody(res).message).toContain("Filter management");
   });
 
+  it("a wrong MAILWARDEN_CALL_BUDGET stops the start, not a call", () => {
+    vi.stubEnv("MAILWARDEN_CALL_BUDGET", "45s");
+    expect(() => registerTools(new McpServer({ name: "mailwarden", version: "0.0.0" }))).toThrow(
+      /MAILWARDEN_CALL_BUDGET is invalid/,
+    );
+  });
+
+  // The budget's report has to pass the tool's outputSchema, or the answer it exists to save is lost
+  // to a validation error instead of a timeout.
+  it("bulk_modify past its time budget answers with what it wrote and what it could not read", async () => {
+    vi.stubEnv("MAILWARDEN_CALL_BUDGET", "10");
+    let t = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => t);
+    try {
+      (getAuth as Mock).mockResolvedValue({
+        users: {
+          labels: { list: async () => ({ data: { labels: [] } }) },
+          messages: {
+            list: async () => ({ data: { messages: [{ id: "m1", threadId: "t1" }, { id: "m2", threadId: "t2" }] } }),
+            // The write is slow enough to spend the whole budget.
+            batchModify: async () => {
+              t += 11_000;
+              return {};
+            },
+          },
+          threads: { get: async () => ({ data: { messages: [] } }) },
+        },
+      });
+      const client = await connect();
+      const res: any = await client.callTool({
+        name: "bulk_modify",
+        arguments: { query: "in:inbox", remove: ["INBOX"], verify: true },
+      });
+      expect(res.isError).toBeFalsy();
+      expect(res.structuredContent.submittedMessages).toBe(2);
+      expect(res.structuredContent.verified).toEqual({
+        applied: 0,
+        notApplied: [],
+        unverifiable: ["m1", "m2"],
+        notReadInTime: 2,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("codes mailwarden's own argument checks as invalid_input", async () => {
     (getAuth as Mock).mockResolvedValue({ users: {} });
     const client = await connect();

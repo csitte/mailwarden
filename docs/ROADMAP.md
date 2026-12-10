@@ -98,7 +98,12 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
    of threat 10 in `SECURITY.md`, with `klodr/gmail-mcp`'s `send_draft` beside it.
 3. **Long bulk runs within a client's tool timeout.** OpenClaw aborts a tool call after 60 seconds
    by default. A bulk run or a re-verified search over many threads should return what it finished
-   rather than nothing, or document the limit.
+   rather than nothing, or document the limit. Built, unreleased: `MAILWARDEN_CALL_BUDGET` (45 s by
+   default) stops `bulk_modify`, `undo_bulk_modify`, the `create_filter` sweep and
+   `bulk_unsubscribe` and reports what was left. Not covered: the listing and cross-check before a
+   bulk write, a step already under way (one quota wait is about 20 s), and `search`, bounded at 100 candidates,
+   which only a quota wait (about 20 s, once) pushes toward a minute; the time it takes on a real
+   mailbox under OpenClaw is not measured.
 4. **Measure `gmail.send.self`.** Google's `send_message` reference names it; the scope list does
    not. `scripts/probe-scopes.mjs` can say what it permits. Low value: no tier would use it.
 

@@ -481,7 +481,7 @@ only this machine can reach.
   never opened, does not suppress the next thread; a message whose `From` is missing or blank counts by
   the host of the endpoint it would call, so it is deduped and held like any other sender;
   `unsubscribe` reads and writes the
-  same record, and `force: true` is the deliberate override), and one 60-second budget for the whole call — 25 × the single-request timeout would stall
+  same record, and `force: true` is the deliberate override), and one time budget for the whole call (`MAILWARDEN_CALL_BUDGET`, 45 seconds by default; 60 before it existed) — 25 × the single-request timeout would stall
   far past any client's patience, and threads left over are reported as untouched rather than dropped.
   Requests run sequentially, never in parallel.
 - **Tier-gated.** `unsubscribe` and `bulk_unsubscribe` live in the `manage` tier; a `read` deployment

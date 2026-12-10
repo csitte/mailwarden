@@ -296,9 +296,17 @@ the gateway runs as. Do the steps below as that user.
    then restart the gateway. OpenClaw shows the question as a card answered in the same chat;
    whether that card reaches a messaging channel such as Telegram, its documentation does not say.
 6. **Long calls.** OpenClaw ends a tool call after 60 seconds unless the server's `requestTimeoutMs`
-   says otherwise. A `bulk_modify` over thousands of threads, or a `search` that re-verifies many
-   candidates, can take longer; raise `requestTimeoutMs` for `mailwarden` (in milliseconds, e.g.
-   `300000`) if that is the work the agent is for.
+   says otherwise, and the answer of a call it ended is lost. mailwarden's long calls stop by
+   themselves before that: `bulk_modify`, `undo_bulk_modify`, `bulk_unsubscribe` and the sweep of
+   `create_filter` start no new step once `MAILWARDEN_CALL_BUDGET` seconds (45 by default) are spent,
+   and report what they left — label writes as not attempted, `verify` reads in `notReadInTime`.
+   A step already under way can carry a call past the budget: one wait for Gmail's quota takes about
+   20 seconds. Writes left over are finished by running the call again; messages not read back were
+   written but not checked, and a `verify:true` over thousands of threads fits a call only in
+   smaller parts. With a confirmation dialog, `bulk_unsubscribe` gives the budget once to the dry
+   run that builds the question and once to the run after it. To let one call do more, raise both together: `requestTimeoutMs` for
+   `mailwarden` (in milliseconds, e.g. `300000`) and `MAILWARDEN_CALL_BUDGET` some seconds below it
+   (e.g. `280`).
 7. **Files.** `download_attachment` and `export_thread` write on the host, where the server runs; a
    sandboxed agent sees its workspace under a different path and may not find the file there. Set
    `MAILWARDEN_DOWNLOAD_DIR` to keep the writes in one folder you chose.

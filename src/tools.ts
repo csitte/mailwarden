@@ -1,6 +1,6 @@
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { Gmail, classifyBatchModify, filterCriteriaToQuery, looksLikeLabelId, unverifiedPredicates } from "./gmail.js";
+import { Gmail, classifyBatchModify, filterCriteriaToQuery, looksLikeLabelId, notAttemptedInTime, unverifiedPredicates } from "./gmail.js";
 import { hasFilterScope, readGrantedScopes, activeAccount, CONFIG_DIR } from "./auth.js";
 import { demoMode, gmailClient, unsubscribeDeps } from "./source.js";
 import { snooze, unsnooze, listSnoozed, sweepSnoozed } from "./snooze.js";
@@ -56,6 +56,7 @@ const PDF_REFUSALS: Record<Extract<PdfText, { ok: false }>["reason"], string> = 
   unavailable: "The PDF reader could not start here, which is a fault of this installation, not of the file; save it with download_attachment instead.",
   "too large": "Reading this PDF needed more memory than read_attachment allows (a crafted file can unpack to gigabytes) and was stopped; save it with download_attachment instead.",
 };
+import { deadlineIn, passed, resolveCallBudgetMs } from "./budget.js";
 import {
   answersADialog,
   beginRound,
@@ -474,6 +475,8 @@ const verifiedBatchSchema = z.object({
   applied: z.number(),
   notApplied: z.array(z.string()),
   unverifiable: z.array(z.string()),
+  // Threads not read back because the call's time budget ran out; their messages are unverifiable.
+  notReadInTime: z.number().optional(),
 });
 
 // Result of optionally applying a new filter's actions to already-arrived mail.
@@ -552,6 +555,8 @@ const unsubscribeOptionsSchema = z.object({
 export function registerTools(server: McpServer): void {
   const tiers = resolveEnabledTiers(process.env);
   const confirmMode = resolveConfirmMode(process.env);
+  // Read at the start like the other switches, so a wrong value stops the server, not a call.
+  const callBudgetMs = resolveCallBudgetMs(process.env);
   // The demo never writes to the disk; a journal there would record a mailbox that vanishes.
   const journal = resolveJournal(process.env) && tiers.has("manage") && !demoMode();
   if (journal) {
@@ -562,7 +567,7 @@ export function registerTools(server: McpServer): void {
     setJournalFile(undefined);
   }
   if (tiers.has("read")) registerReadTools(server);
-  if (tiers.has("manage")) registerManageTools(server, confirmMode);
+  if (tiers.has("manage")) registerManageTools(server, confirmMode, callBudgetMs);
   if (tiers.has("filters")) {
     // Scope-gate the filters tier: advertise it only when the stored token
     // actually carries gmail.settings.basic. `false` = a token known to lack it
@@ -575,7 +580,7 @@ export function registerTools(server: McpServer): void {
           "gmail.settings.basic scope — filter tools are hidden. Re-run `mailwarden --auth` to grant it.",
       );
     } else {
-      registerFilterTools(server, confirmMode);
+      registerFilterTools(server, confirmMode, callBudgetMs);
     }
   }
   if (tiers.has("drafts")) {
@@ -1248,7 +1253,7 @@ function summarizeEntry(e: JournalEntry, names: Map<string, string>) {
   };
 }
 
-function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void {
+function registerManageTools(server: McpServer, confirmMode: ConfirmMode, callBudgetMs: number): void {
   const registerTool = guarded(server);
   // One per server instance: a bulk_modify dry run holds its match set here until the write that
   // names its token, or until the token expires (see preview.ts).
@@ -1329,6 +1334,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
         "USE WHEN: mass operations — 'archive all newsletters older than 30 days' (query + remove INBOX), bulk labeling, bulk mark-read; dryRun first when the query is broad or the user should see the set before it changes, then the write with the dry run's previewToken. " +
         "DO NOT USE: for a single thread (use modify_labels or the dedicated tools), or with neither add nor remove. " +
         "Set undo:true to get `undo`, the EXACT inverse of this call: before writing, every affected thread's labels are read live, and the plan says per message what to add back and what to take off — a message that was already in the target state is left out, which a swapped add/remove would not do. Pass `undo.steps` unchanged to undo_bulk_modify to revert. It costs one extra read per affected thread. With undo:true the call writes NOTHING unless the plan can be built: more than 500 messages to change, or a prior state that could not be read, is an error before the first write — a change the caller asked to be reversible is never made irreversibly. A label the call created for a name in `add` is taken off again by the undo but stays in the mailbox, empty. " +
+        "TIME: the call starts no new step once the server's time budget is spent (MAILWARDEN_CALL_BUDGET, 45 seconds by default), so a client that gives up after a minute still gets the answer; a step already under way, such as one wait for Gmail's quota, can carry it some seconds past. A write chunk left without time is in `failed` as not attempted: run the call again WITHOUT previewToken (a token works once) to change the rest. Threads not read back for verify are counted in `verified.notReadInTime`; their messages were written, not checked, and a second call reads from the start again, so to verify a large set, split it (lower maxMessages or a narrower query). With undo:true, a prior state not read in time means nothing is written. " +
         "SIDE EFFECTS: modifies up to maxMessages messages in one call (none with dryRun); label changes are reversible — exactly with undo:true, approximately by the inverse call.",
       inputSchema: {
         // Non-empty: an empty query would match the ENTIRE mailbox (listMessageRefs
@@ -1404,6 +1410,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
       annotations: { title: "Bulk modify by query", ...write, destructiveHint: true },
     },
     async ({ query, add, remove, maxMessages, dryRun, verify, crossCheck, undo, previewToken }) => {
+      const until = deadlineIn(callBudgetMs);
       if (add.length === 0 && remove.length === 0) {
         throw new ToolError("invalid_input", "bulk_modify needs at least one label in add or remove — nothing to do.");
       }
@@ -1492,7 +1499,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
           `undo:true is built for up to ${UNDO_LIMIT} messages and this query would change ${refs.length}; nothing was written. Narrow the query or lower maxMessages.`,
         );
       }
-      const res = await gmail.batchModifyMessages(refs, add, remove, { verify, undo });
+      const res = await gmail.batchModifyMessages(refs, add, remove, { verify, undo, until });
       return ok({
         dryRun: false,
         ...shared,
@@ -1509,6 +1516,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
                 applied: res.verified.applied,
                 notApplied: res.verified.notApplied.slice(0, 500),
                 unverifiable: res.verified.unverifiable.slice(0, 500),
+                ...(res.verified.notReadInTime ? { notReadInTime: res.verified.notReadInTime } : {}),
               },
             }
           : {}),
@@ -1526,6 +1534,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
         "Steps name labels by id, as the plan does; a label name is refused, because an unknown name would be created rather than restored. " +
         "The plan restores the state read just before the bulk change. A label changed by hand since then is changed again by the undo, and a label deleted since then makes its step fail — reported in `failed`, the other steps still run. A label the bulk change created stays in the mailbox, empty. " +
         "Set verify:true to read the labels back afterwards — one read per affected thread, however many steps name it. " +
+        "The call starts no new write once the server's time budget is spent (MAILWARDEN_CALL_BUDGET, 45 seconds by default): what it had no time to write is in `failed` as not attempted, and passing the same steps again finishes it. " +
         "USE WHEN: the user wants a bulk change taken back, and the bulk_modify result carried `undo`. " +
         "DO NOT USE: without a plan from bulk_modify (use bulk_modify or modify_labels), or to change labels in a new way — this applies exactly the steps it is given. " +
         "SIDE EFFECTS: label changes on the listed messages; reversible again by the inverse.",
@@ -1562,11 +1571,17 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
         }
       }
       const gmail = await client();
+      const until = deadlineIn(callBudgetMs);
       let submittedMessages = 0;
       const failed: { messageIds: string[]; error: string }[] = [];
       const written: { ids: string[]; add: string[]; remove: string[] }[] = [];
       for (const step of steps) {
         if (step.messageIds.length === 0 || (step.add.length === 0 && step.remove.length === 0)) continue;
+        // Out of time: report the step without reading or resolving anything for it.
+        if (passed(until)) {
+          failed.push({ messageIds: step.messageIds, error: notAttemptedInTime(until) });
+          continue;
+        }
         // The plan names threads per step, not per message; thread ids are only needed for the
         // read-back below, which reads the union of all steps' threads once.
         const res = await gmail.batchModifyMessages(
@@ -1575,7 +1590,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
           step.remove,
           // Not for verifying (that reads all steps' threads once, below): the change journal reads
           // these threads before the write, and without them it could not record this step.
-          { verifyThreads: step.threadIds },
+          { verifyThreads: step.threadIds, until },
         );
         submittedMessages += res.submittedMessages;
         failed.push(...res.failed);
@@ -1583,8 +1598,14 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
         written.push({ ids: step.messageIds.filter((id) => !lost.has(id)), add: step.add, remove: step.remove });
       }
       if (!verify) return ok({ submittedMessages, failed });
-      const labels = await gmail.readLabels([...new Set(steps.flatMap((s) => s.threadIds))]);
-      const verified = { applied: 0, notApplied: [] as string[], unverifiable: [] as string[] };
+      const read = await gmail.readLabelsUntil([...new Set(steps.flatMap((s) => s.threadIds))], until);
+      const labels = read.labels;
+      const verified = {
+        applied: 0,
+        notApplied: [] as string[],
+        unverifiable: [] as string[],
+        ...(read.notReadInTime > 0 ? { notReadInTime: read.notReadInTime } : {}),
+      };
       for (const w of written) {
         const v = classifyBatchModify(w.ids, labels, w.add, w.remove);
         verified.applied += v.applied;
@@ -1774,7 +1795,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
       description:
         "Unsubscribe from several mailing lists in one call, one thread id per list. " +
         "Threads are processed SEQUENTIALLY, and at most ONE request is made per sender — a thread from a sender whose request already went out (in this call, an earlier call of this session, or a call still running) is reported with `duplicateOf` and no request (and says so when it advertises a DIFFERENT endpoint, i.e. is probably a separate list from the same sender). " +
-        "The whole call shares a 60-second budget; threads left over when it runs out come back with `skippedOutOfTime` and a reason, so re-running with the remaining ids finishes the job. " +
+        "The run shares the server's time budget (MAILWARDEN_CALL_BUDGET, 45 seconds by default); threads left over when it runs out come back with `skippedOutOfTime` and a reason, so re-running with the remaining ids finishes the job. With a confirmation dialog, the dry run that builds the question and the run after the answer each get that budget. " +
         "Like unsubscribe, there is no URL parameter: every endpoint comes from that thread's own List-Unsubscribe header. Only RFC 8058 one-click senders are contacted; the rest come back with their alternatives in `options`. " +
         "Partial success is reported, never hidden: a thread that cannot be read or whose endpoint fails becomes an entry with a `reason`, and the remaining threads still run. " +
         "Set dryRun:true to rehearse: same header reads, same per-sender dedupe (as a real run with every request succeeding, against the senders recorded at that moment), and each entry a real run would contact reports the endpoint it `wouldCall`; refusals and duplicates carry none — and nobody is contacted. " +
@@ -1827,7 +1848,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
       // and the real run held to exactly that list: a thread the dialog did not show is not contacted.
       let approved: Map<string, string> | undefined;
       if (!dryRun && dialogPlan(server, ctx, confirmMode) !== "proceed") {
-        const rehearsal = await bulkUnsubscribe(gmail, threadIds, unsubscribeDeps(), { dryRun: true });
+        const rehearsal = await bulkUnsubscribe(gmail, threadIds, unsubscribeDeps(), { dryRun: true, budgetMs: callBudgetMs });
         approved = approvedEndpoints(rehearsal);
         const contacted = rehearsal.results.filter((r) => r.wouldCall).map((r) => `${dialogText(r.from ?? "") || r.threadId} → ${new URL(r.wouldCall!).host}`);
         if (contacted.length > 0) {
@@ -1847,7 +1868,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode): void 
           );
         }
       }
-      return ok(await bulkUnsubscribe(gmail, threadIds, unsubscribeDeps(), { dryRun, approved }));
+      return ok(await bulkUnsubscribe(gmail, threadIds, unsubscribeDeps(), { dryRun, approved, budgetMs: callBudgetMs }));
     },
   );
 
@@ -1979,7 +2000,7 @@ function checkFilterCriteria(tool: string, criteria: FilterCriteriaInput): { has
   return { hasPositive };
 }
 
-function registerFilterTools(server: McpServer, confirmMode: ConfirmMode): void {
+function registerFilterTools(server: McpServer, confirmMode: ConfirmMode, callBudgetMs: number): void {
   const registerTool = guarded(server);
   // ---- Filters (server-side auto-triage rules) ----
   // Its own `filters` tier: filter management needs the broader gmail.settings.basic
@@ -2070,6 +2091,7 @@ function registerFilterTools(server: McpServer, confirmMode: ConfirmMode): void 
         "The sweep's `applied.submittedMessages` is how many ids were handed to the API, NOT how many messages changed; " +
         "set verify:true alongside applyToExisting to read the labels back afterwards and get `applied.verified` {applied, notApplied[], unverifiable[]}. " +
         "It costs one extra read per affected thread, so it is off by default; a read-back that fails lands in `unverifiable` and never fails the call — the filter stands either way. " +
+        "The sweep stops at the server's time budget (MAILWARDEN_CALL_BUDGET, 45 seconds by default): chunks left in `applied.failed` as not attempted and threads counted in `applied.verified.notReadInTime` are finished with bulk_modify on `applied.query`, never by creating the filter again. " +
         "USE WHEN: setting up a persistent auto-triage rule (e.g. 'always archive + label newsletters from x'), optionally cleaning up the existing backlog too — preview_filter first to see how much mail it would catch today and whether an existing filter already covers it. " +
         "NOTE: forwarding filters are intentionally not supported — mailwarden creates no send/exfiltration path. " +
         "SIDE EFFECTS: adds a server-side rule affecting future mail (reversible via delete_filter); with applyToExisting also modifies existing messages. Requires gmail.settings.basic.",
@@ -2172,7 +2194,7 @@ function registerFilterTools(server: McpServer, confirmMode: ConfirmMode): void 
       if (query) {
         try {
           const refs = await gmail.listMessageRefs({ query, max: maxMessages });
-          const res = await gmail.batchModifyMessages(refs, addLabels, removeLabels, { verify });
+          const res = await gmail.batchModifyMessages(refs, addLabels, removeLabels, { verify, until: deadlineIn(callBudgetMs) });
           applied = {
             query,
             matchedMessages: refs.length,
@@ -2185,6 +2207,7 @@ function registerFilterTools(server: McpServer, confirmMode: ConfirmMode): void 
                     applied: res.verified.applied,
                     notApplied: res.verified.notApplied.slice(0, 500),
                     unverifiable: res.verified.unverifiable.slice(0, 500),
+                    ...(res.verified.notReadInTime ? { notReadInTime: res.verified.notReadInTime } : {}),
                   },
                 }
               : {}),
