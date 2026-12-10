@@ -150,9 +150,16 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
    a Cloud token before the consent it leads to. Found on the way (Google's help, read 10 December
    2026): a **Personal mode** for one Google account (`/auth/overview/personal`) creates the project
    and the client in one step, with no publishing status, no 7-day expiry and no unverified-app
-   screen. It would drop three of the five steps; whether mailwarden's consent (Desktop client,
-   loopback, the undocumented `gmail.messages.modify`) works with it is not measured, so the guide
-   keeps the tried path until it is.
+   screen. It would drop three of the five steps. Measured on 10 December 2026 with one personal
+   account: the page offers a Desktop client, creates the project (named `personal-mode-app`) and
+   the client in one step, and shows the client secret once only — it cannot be fetched again after
+   the dialog closes. It does not enable the Gmail API; that stays a separate step. The consent
+   screen showed no unverified-app warning and listed `gmail.messages.modify` like any other scope;
+   loopback with PKCE, `--auth` and `--check` worked unchanged. `scripts/probe-scopes.mjs` gave the
+   same answers as with a normal client: the `manage` scopes are refused `messages.send` and
+   `drafts.send` with 403, `gmail.modify` reaches both. Not yet shown: that the refresh token
+   outlives seven days (Google sent no `refresh_token_expires_in`, which is not proof). The guide
+   keeps the tried path until that is shown and a switch is decided.
 
 Shipped: MCP SDK v2 / spec 2026-07-28 (step 1 in 0.32.0, step 2 in 0.35.0, see
 [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)).
