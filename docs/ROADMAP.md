@@ -85,17 +85,17 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
    `byungkyu/gmail`, `hith3sh/gmail-email`), and a search found none without a send path, while OpenClaw's own security guide recommends a read-only reader
    agent for mail. Four parts:
    - **Consent without a browser on the host.** Built, unreleased: `--auth --manual` (see item 6).
-   - **A refusal that names the fix.** Built, unreleased: a URL-mode-only client is refused with
-     `openclaw config set mcp.apps.enabled true --strict-json` in the text, on both protocol eras.
-     Measured on 10 December 2026: OpenClaw 2026.12.4 without MCP Apps offers no dialog at all, so
-     this text does not reach it. Its refusal is the general one ("cannot show a confirmation
-     dialog"), and that names no switch. Which text should carry the hint depends on the run with
-     MCP Apps on.
+   - **A refusal that names the fix.** Built, unreleased: the refusal for a client without a
+     dialog (`require`, and the `drafts` dialog) names
+     `openclaw config set mcp.apps.enabled true --strict-json`. First built on the URL-mode-only
+     refusal, from OpenClaw's source. Measured on 10 December 2026 on OpenClaw 2026.12.4: it offers
+     no dialog without the switch and mailwarden's form with it, so the hint moved.
    - **An OpenClaw section in `docs/SETUP.md`.** Built, unreleased, from OpenClaw's documentation and
      source. Run on 10 December 2026 on OpenClaw 2026.12.4 with `--demo`. Three
      corrections went in: registering, `${VAR}`, and the sandbox allow-list. Still open:
      - a real mailbox;
-     - the dialog with MCP Apps on;
+     - a dialog answered in a chat (with MCP Apps on, the form was offered and an unanswered one ran
+       its ten minutes);
      - whether OpenClaw's form card reaches a messaging channel such as Telegram.
    - **A ClawHub skill** built from `skills/triage`, tested on a real OpenClaw host before it is
      published (skills there are MIT-0; publishing is a separate decision).

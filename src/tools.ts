@@ -70,13 +70,24 @@ import {
 /**
  * A client that declares elicitation but only in URL mode cannot show mailwarden's form, and the
  * action is refused under `ask` as under `require`: it declared that it can ask, so going ahead
- * unasked would be the wrong reading. OpenClaw is such a client until its MCP Apps host is on
- * (`mcp.apps.enabled`, off by default; read 9 December 2026), and the refusal says so, because
- * the operator who meets it is usually the one who can flip it.
+ * unasked would be the wrong reading.
  */
 const FORM_DIALOG_MISSING =
-  "The confirmation dialog could not be shown (this client offers only URL-mode dialogs, and mailwarden's is a form). Nothing was done. " +
-  "On OpenClaw, form dialogs come with its MCP Apps host: `openclaw config set mcp.apps.enabled true --strict-json`, then restart the gateway.";
+  "The confirmation dialog could not be shown (this client offers only URL-mode dialogs, and mailwarden's is a form). Nothing was done.";
+
+/**
+ * OpenClaw offers no dialog at all until its MCP Apps host is on (`mcp.apps.enabled`, off by
+ * default), and a form dialog once it is: both measured on OpenClaw 2026.12.4 on 10 December 2026.
+ * So the refusal for a client without a dialog names the switch, because the operator who meets it
+ * is usually the one who can flip it. (Read in its source on 9 December, it had looked like a
+ * URL-mode-only client; it is not one.)
+ */
+const OPENCLAW_DIALOG_HINT =
+  "On OpenClaw, the dialog comes with its MCP Apps host: `openclaw config set mcp.apps.enabled true --strict-json`, then restart the gateway.";
+
+const NO_DIALOG_REFUSAL =
+  "MAILWARDEN_CONFIRM=require, and this client cannot show a confirmation dialog (no elicitation support). Nothing was done. " +
+  OPENCLAW_DIALOG_HINT;
 import {
   CONFIRM_SCHEMA,
   confirmPlan,
@@ -287,8 +298,7 @@ async function confirmWithUser(
     if (plan === "refuse") {
       throw new ToolError(
         "declined_by_user",
-        refusal ??
-          "MAILWARDEN_CONFIRM=require, and this client cannot show a confirmation dialog (no elicitation support). Nothing was done.",
+        refusal ?? NO_DIALOG_REFUSAL,
       );
     }
     if (!requestCanShowForm(ctx)) throw new ToolError("declined_by_user", FORM_DIALOG_MISSING);
@@ -306,8 +316,7 @@ async function confirmWithUser(
   if (plan === "refuse") {
     throw new ToolError(
       "declined_by_user",
-      refusal ??
-        "MAILWARDEN_CONFIRM=require, and this client cannot show a confirmation dialog (no elicitation support). Nothing was done.",
+      refusal ?? NO_DIALOG_REFUSAL,
     );
   }
   // On 2025 the SDK would refuse the form itself, with its own wording; this one names the fix.
@@ -2380,7 +2389,8 @@ function registerDraftTools(
         ? undefined
         : "A draft to an address the thread did not contain, with a file from the disk attached, or from an address other than the main one always needs the user's yes in a confirmation dialog, " +
             "and this client cannot show one (no elicitation support). Nothing was written. " +
-            "(A draft addressed only to the mailbox owner's own address can be allowed without a dialog by the operator: MAILWARDEN_DRAFT_SELF_WITHOUT_DIALOG=1.)",
+            "(A draft addressed only to the mailbox owner's own address can be allowed without a dialog by the operator: MAILWARDEN_DRAFT_SELF_WITHOUT_DIALOG=1.) " +
+            OPENCLAW_DIALOG_HINT,
       binding,
     );
   };

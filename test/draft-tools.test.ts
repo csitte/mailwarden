@@ -362,6 +362,8 @@ describe("create_draft / update_draft over MCP", () => {
     expect(res.isError).toBe(true);
     expect(text(res)).toMatch(/declined_by_user/);
     expect(text(res)).toMatch(/always needs the user's yes/);
+    // OpenClaw offers no dialog until its MCP Apps host is on (measured 10 December 2026).
+    expect(text(res)).toMatch(/mcp\.apps\.enabled true/);
     expect(calls.created).toEqual([]);
   });
 

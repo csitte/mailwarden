@@ -179,13 +179,16 @@ describe.each(ERAS)("MAILWARDEN_CONFIRM on create_filter (%s)", (era) => {
     const { client } = await connect(undefined, era);
     const res: any = await client.callTool({ name: "create_filter", arguments: filterArgs });
     expect(res.isError).toBe(true);
-    expect(JSON.stringify(res.content)).toMatch(/cannot show a confirmation dialog/);
+    const text = JSON.stringify(res.content);
+    expect(text).toMatch(/cannot show a confirmation dialog/);
+    // OpenClaw without its MCP Apps host offers no dialog at all, and one with it (measured on
+    // 2026.12.4, 10 December 2026): this refusal is the one its operator meets, so it names the switch.
+    expect(text).toMatch(/mcp.apps.enabled true/);
     expect(created).toEqual([]);
   });
 
-  // OpenClaw without its MCP Apps host declares elicitation in URL mode only (read 9 December 2026).
   it.each(["ask", "require"])(
-    "%s: a client that offers only URL-mode dialogs is refused, and told which switch gives it the form",
+    "%s: a client that offers only URL-mode dialogs is refused",
     async (mode) => {
       vi.stubEnv("MAILWARDEN_CONFIRM", mode);
       const created = filterApi();
@@ -195,7 +198,8 @@ describe.each(ERAS)("MAILWARDEN_CONFIRM on create_filter (%s)", (era) => {
       const text = JSON.stringify(res.content);
       expect(text).toMatch(/declined_by_user/);
       expect(text).toMatch(/only URL-mode dialogs/);
-      expect(text).toMatch(/mcp.apps.enabled true/);
+      // Not OpenClaw's case (it offers no dialog or a form one), so no switch is named here.
+      expect(text).not.toMatch(/mcp.apps/);
       expect(created).toEqual([]);
     },
   );

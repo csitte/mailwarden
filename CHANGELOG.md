@@ -30,9 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `${VAR}` in `--env` is filled in by the gateway but not by that check;
   - a sandboxed agent needs `mailwarden__*` in `tools.sandbox.tools.alsoAllow` to see any tool.
 
-  It also showed that without MCP Apps OpenClaw offers no dialog at all, not a URL-mode one, so
-  `ask` goes ahead there and `require` refuses. Not run yet: a real mailbox, and the dialog with MCP
-  Apps on.
+  It also showed how OpenClaw handles dialogs:
+  - without MCP Apps it offers none at all, not a URL-mode one, so `ask` goes ahead there and
+    `require` refuses;
+  - with MCP Apps on it offers mailwarden's form, and an unanswered one ran its ten minutes without
+    OpenClaw ending the call.
+
+  Not run yet: a real mailbox, and a dialog answered in a chat.
 - **PKCE on every consent.** `--auth` now sends an S256 challenge (RFC 7636) and exchanges the code
   with its verifier, as Google recommends for installed apps on a loopback redirect. Until now the
   `state` check refused a callback this run had not started, but a code read off the real callback
@@ -53,13 +57,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `taylorwilsdon/google_workspace_mcp` sends any stored draft by id since v2.10.0, `klodr/gmail-mcp`
   has `send_draft`; beside the `drafts` tier on the same mailbox, keep their Gmail below send. Named
   in "Running it next to a Workspace server" and as a limit of threat 10.
-- **A client with URL-mode dialogs only is told what would give it the form.** Such a client was
-  already refused every action that asks for a yes; the refusal now names
-  `openclaw config set mcp.apps.enabled true --strict-json`. On a 2025 connection mailwarden now
-  refuses it itself, with that text, instead of passing on the SDK's own wording. This was written
-  for OpenClaw without its MCP Apps host, as read in its source. Measured on 10 December 2026,
-  OpenClaw 2026.12.4 offers no dialog at all in that state, so it gets the general refusal, not this
-  one.
+- **A refusal for want of a dialog names OpenClaw's switch.** Where mailwarden refuses because the
+  client cannot show a confirmation dialog (`MAILWARDEN_CONFIRM=require`, and a `drafts` dialog),
+  the text now names `openclaw config set mcp.apps.enabled true --strict-json`. Measured on
+  OpenClaw 2026.12.4 on 10 December 2026: it offers no dialog without that switch, and mailwarden's
+  form with it.
+- **A client with URL-mode dialogs only is refused by mailwarden itself.** On a 2025 connection
+  mailwarden now refuses it with its own text, as on 2026-07-28, instead of passing on the SDK's
+  wording. It had been written for OpenClaw, read in its source as such a client; it is not one.
 - **README comparison: three columns read again on 9 December 2026.** `taylorwilsdon`
   (`519111dd`, v2.10.0), `aaronsb` (`ce32119a`) and `klodr` (`6866c414`, v3.0.6) moved; their diffs
   were read and no cell moves. `docs/comparison-sources.json` records what each diff contained.

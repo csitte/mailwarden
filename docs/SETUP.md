@@ -265,8 +265,13 @@ the last 2 days"* — you should get real thread summaries back.
 
 Written from OpenClaw's documentation and source, read on 9 December 2026. Steps 4 to 6 were then
 run on 10 December 2026 on OpenClaw 2026.12.4, with `mailwarden --demo` (an invented mailbox, so
-no Google account and no token). Not yet run there: a real mailbox, `--auth --manual` on the host,
-the dialog with MCP Apps on, and a long call. OpenClaw starts MCP servers on the host (outside its sandbox), as the user
+no Google account and no token), by an agent with no chat channel. Not yet run there:
+- a real mailbox;
+- `--auth --manual` on the host;
+- a dialog answered in a chat;
+- a long bulk call.
+
+OpenClaw starts MCP servers on the host (outside its sandbox), as the user
 the gateway runs as. Do the steps below as that user.
 
 1. **Install globally** rather than through `npx`: `npm install -g mailwarden`. `openclaw mcp add`
@@ -306,15 +311,22 @@ the gateway runs as. Do the steps below as that user.
      `MAILWARDEN_DRAFT_CONFIRM=off` is set (or, for a draft to your own address,
      `MAILWARDEN_DRAFT_SELF_WITHOUT_DIALOG=1`).
 
-   OpenClaw's documentation ties form dialogs to the MCP Apps host:
+   The refusal names the switch. The MCP Apps host brings the dialog:
    ```bash
    openclaw config set mcp.apps.enabled true --strict-json
    ```
-   then restart the gateway. Whether mailwarden's dialog then shows is not yet measured. OpenClaw
-   shows such a question as a card answered in the same chat; whether that card reaches a messaging
-   channel such as Telegram, its documentation does not say.
-7. **Long calls.** OpenClaw ends a tool call after 60 seconds unless the server's `requestTimeoutMs`
-   says otherwise, and the answer of a call it ended is lost. mailwarden's long calls stop by
+   then restart the gateway. With it, mailwarden's dialog was offered.
+
+   An unanswered dialog ends after mailwarden's ten minutes with "Nobody answered", and nothing is
+   done; OpenClaw kept that call open the whole time.
+
+   OpenClaw shows such a question as a card answered in the same chat. Whether that card reaches a
+   messaging channel such as Telegram, its documentation does not say, and the run above had no
+   channel.
+7. **Long calls.** OpenClaw's documentation and source end a tool call after 60 seconds unless the
+   server's `requestTimeoutMs` says otherwise, and the answer of a call it ended is lost. A call
+   waiting on mailwarden's dialog was not ended (step 6); a long call without a dialog is not
+   measured. mailwarden's long calls stop by
    themselves before that: `bulk_modify`, `undo_bulk_modify`, `bulk_unsubscribe` and the sweep of
    `create_filter` start no new step once `MAILWARDEN_CALL_BUDGET` seconds (45 by default) are spent,
    and report what they left — label writes as not attempted, `verify` reads in `notReadInTime`.
