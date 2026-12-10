@@ -87,9 +87,16 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
    - **Consent without a browser on the host.** Built, unreleased: `--auth --manual` (see item 6).
    - **A refusal that names the fix.** Built, unreleased: a URL-mode-only client is refused with
      `openclaw config set mcp.apps.enabled true --strict-json` in the text, on both protocol eras.
+     Measured on 10 December 2026: OpenClaw 2026.12.4 without MCP Apps offers no dialog at all, so
+     this text does not reach it. Its refusal is the general one ("cannot show a confirmation
+     dialog"), and that names no switch. Which text should carry the hint depends on the run with
+     MCP Apps on.
    - **An OpenClaw section in `docs/SETUP.md`.** Built, unreleased, from OpenClaw's documentation and
-     source. Still open: a run on a real OpenClaw host, and whether OpenClaw's form card reaches a
-     messaging channel such as Telegram.
+     source. Run on 10 December 2026 on OpenClaw 2026.12.4 with `--demo`. Three
+     corrections went in: registering, `${VAR}`, and the sandbox allow-list. Still open:
+     - a real mailbox;
+     - the dialog with MCP Apps on;
+     - whether OpenClaw's form card reaches a messaging channel such as Telegram.
    - **A ClawHub skill** built from `skills/triage`, tested on a real OpenClaw host before it is
      published (skills there are MIT-0; publishing is a separate decision).
 2. **README: a suite server can now send our drafts.** `taylorwilsdon/google_workspace_mcp` v2.10.0

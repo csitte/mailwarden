@@ -917,9 +917,12 @@ The one-time `npx -y mailwarden --auth` still applies
 (Node needed once for that) — the bundle reads the same `~/.mailwarden/` token.
 
 **OpenClaw** — `openclaw mcp add mailwarden --command mailwarden` after a global install, authorized
-on the host with `mailwarden --auth --manual`. Confirmation dialogs need OpenClaw's MCP Apps host
-(`mcp.apps.enabled`, off by default); without it every action that asks for a yes is refused, and
-the refusal names the switch. The steps, the tool-call timeout and the tier for a reader agent are in
+on the host with `mailwarden --auth --manual`. A sandboxed agent sees the tools only with
+`mailwarden__*` in `tools.sandbox.tools.alsoAllow`. Without its MCP Apps host (`mcp.apps.enabled`,
+off by default), OpenClaw offers no confirmation dialog: `MAILWARDEN_CONFIRM=require` refuses an
+action that asks for a yes, and `ask` goes ahead without asking. Tried on OpenClaw 2026.12.4 with
+`--demo`. Whether the switch brings mailwarden's dialog is not measured yet. The steps, the
+tool-call timeout and the tier for a reader agent are in
 the [setup guide](https://github.com/csitte/mailwarden/blob/main/docs/SETUP.md#openclaw).
 
 **Smithery** — mailwarden is no longer listed. Smithery shut down its CLI, toolbox, gateway and
