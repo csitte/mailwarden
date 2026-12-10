@@ -44,6 +44,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `credentials.json`; without the verifier it cannot.
 
 ### Changed
+- **The output fence carries a random id, and chat-template turn tokens are defanged.** Every tool
+  result now opens with `<untrusted-tool-output id="…">` and closes with the same id, 64 random bits
+  drawn per call. The exact closing tag inside a mail was already defanged; a near miss such as
+  `< /untrusted-tool-output>` was not, and a model may read one as the end of the fence. None can
+  carry an id drawn after the mail was written. The server `instructions` say so in one sentence.
+  Text that a local model's tokenizer reads as a new turn, such as `<|im_start|>`, `<|eot_id|>`,
+  `<start_of_turn>` or `[INST]`, now has its first character replaced by the HTML entity
+  (`&lt;|im_start|>`), in the fenced text and in `structuredContent` alike. Through a hosted model
+  API it was text anyway; through a stack that parses special tokens out of input, as Hugging Face
+  tokenizers do by default, a mail could open a system turn with it. Covered: the `<|…|>` family
+  (ChatML, Llama 3, harmony, Phi), DeepSeek's full-width form, Gemma's turn tokens and Mistral's
+  bracketed control tokens by name, so a subject tag like `[SPAM]` stays. A label literally named
+  `[INST]` now comes back as `&#91;INST]`. Modelled on `gogcli --wrap-untrusted` (read 9 December
+  2026), which replaces such tokens instead of defanging them. Anything that stripped the fence with
+  a fixed `<untrusted-tool-output>` pattern needs to allow the id.
 - **Long calls stop at a time budget and report what they left.** `bulk_modify`, `undo_bulk_modify`,
   the sweep of `create_filter` and `bulk_unsubscribe` start no new step after `MAILWARDEN_CALL_BUDGET`
   seconds (new, default 45, from 10 to 3600; a wrong value stops the start), so a client that ends a

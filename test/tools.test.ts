@@ -155,7 +155,7 @@ describe("tool results — structured content + fenced text", () => {
       labels: [{ id: "INBOX", name: "INBOX", type: "system" }],
     });
     const text = res.content[0].text as string;
-    expect(text.startsWith("<untrusted-tool-output>")).toBe(true);
+    expect(text.startsWith("<untrusted-tool-output id=")).toBe(true);
     expect(text).toContain('"name": "INBOX"');
   });
 
@@ -299,7 +299,7 @@ describe("tool results — structured content + fenced text", () => {
     for (const bodies of ["text", "none", "full"]) {
       const res: any = await client.callTool({ name: "get_thread", arguments: { threadId: "t1", full: false, bodies } });
       expect(res.isError, bodies).toBe(true);
-      const body = JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output>/g, "").trim());
+      const body = JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output[^>]*>/g, "").trim());
       expect(body.error.code).toBe("invalid_input");
       expect(body.error.retryable).toBe(false);
       expect(body.error.message).toMatch(/bodies: "none"/); // names the way out
@@ -359,7 +359,7 @@ describe("tool results — structured content + fenced text", () => {
     const res: any = await client.callTool({ name: "get_thread", arguments: { threadId: "gone" } });
 
     expect(res.isError).toBe(true);
-    const body = JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output>/g, "").trim());
+    const body = JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output[^>]*>/g, "").trim());
     expect(body.error).toEqual({
       code: "not_found",
       message: "Requested entity was not found.",
@@ -378,7 +378,7 @@ describe("tool results — structured content + fenced text", () => {
     });
 
   const errorBody = (res: any) =>
-    JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output>/g, "").trim()).error;
+    JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output[^>]*>/g, "").trim()).error;
 
   it("names the missing scope and what the token does grant", async () => {
     (getAuth as Mock).mockResolvedValue({
@@ -514,7 +514,7 @@ describe("tool results — structured content + fenced text", () => {
       arguments: { query: "in:inbox" }, // neither add nor remove
     });
     expect(res.isError).toBe(true);
-    const body = JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output>/g, "").trim());
+    const body = JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output[^>]*>/g, "").trim());
     expect(body.error.code).toBe("invalid_input");
     expect(body.error.message).toMatch(/at least one label/);
   });
@@ -566,7 +566,7 @@ describe("tool results — structured content + fenced text", () => {
       // Empty because the header answered: the body is only searched when it did not.
       bodyCandidates: [],
     });
-    expect(res.content[0].text.startsWith("<untrusted-tool-output>")).toBe(true);
+    expect(res.content[0].text.startsWith("<untrusted-tool-output id=")).toBe(true);
   });
 
   it("get_profile returns the account address and mailbox totals", async () => {
@@ -601,7 +601,7 @@ describe("tool results — structured content + fenced text", () => {
     expect(res.structuredContent.serverVersion).toBe(`${pkg.version}+unknown`);
     expect(res.structuredContent.build).toBeUndefined();
     expect(res.structuredContent.serverPath.replace(/\\/g, "/")).toMatch(/\/src$/);
-    expect(res.content[0].text.startsWith("<untrusted-tool-output>")).toBe(true);
+    expect(res.content[0].text.startsWith("<untrusted-tool-output id=")).toBe(true);
   });
 
   it("what_changed folds the history feed and hands back the next resume point", async () => {
@@ -638,7 +638,7 @@ describe("tool results — structured content + fenced text", () => {
       records: 1,
       truncated: false,
     });
-    expect(res.content[0].text.startsWith("<untrusted-tool-output>")).toBe(true);
+    expect(res.content[0].text.startsWith("<untrusted-tool-output id=")).toBe(true);
   });
 
   it("what_changed reports an expired start id as an error, not as silence", async () => {
@@ -2118,7 +2118,7 @@ describe("label tools on a list of threads (threadIds)", () => {
     };
     return { api, modified };
   }
-  const errorOf = (res: any) => JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output>/g, "").trim()).error;
+  const errorOf = (res: any) => JSON.parse(res.content[0].text.replace(/<\/?untrusted-tool-output[^>]*>/g, "").trim()).error;
 
   it("archive with threadIds changes every listed thread and reports each one", async () => {
     const { api, modified } = fakeModifyApi(["gone"]);

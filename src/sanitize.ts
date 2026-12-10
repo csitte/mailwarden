@@ -7,10 +7,13 @@
  *    blocks used to smuggle whole ASCII payloads past a human reader (Unicode
  *    tag characters, variation selectors supplement). (C0 controls never survive
  *    JSON.stringify as raw bytes, so they need no handling here.)
- * 2. Wrap every tool result in an `<untrusted-tool-output>` fence so the model
- *    can tell quoted mail content from instructions. Any literal fence tag
- *    inside the content is neutralized first — otherwise a mail could close
- *    the fence early and smuggle text outside it.
+ * 2. Defang chat-template turn tokens (`<|im_start|>`, `[INST]`) that a local
+ *    model's tokenizer would read as a new system or user turn.
+ * 3. Wrap every tool result in an `<untrusted-tool-output id="…">` fence, with a
+ *    random id per call, so the model can tell quoted mail content from
+ *    instructions. Any literal fence tag inside the content is neutralized
+ *    first — otherwise a mail could close the fence early and smuggle text
+ *    outside it.
  *
  * The rule for (1) is narrow on purpose: **only characters that render as
  * nothing** are removed, so stripping can never change what a human sees. That
@@ -20,6 +23,8 @@
  * This is a soft signal, not a guarantee: a model can still be tricked by
  * fenced content. It raises the bar; it does not replace read-then-confirm.
  */
+
+import { randomBytes } from "node:crypto";
 
 const HIDDEN_CHARS = new RegExp(
   "[" +
@@ -49,7 +54,40 @@ export function stripHiddenChars(s: string): string {
 }
 
 /**
- * Deep-strip hidden characters from a structured tool result.
+ * Chat-template turn and role boundaries of the common open-weight model families, as text a mail
+ * can contain. Through a hosted API such text stays text; through a local stack whose tokenizer
+ * parses special tokens out of plain input (the Hugging Face default), `<|im_start|>system` inside
+ * a mail body opens a real system turn. Covered, as families rather than a fixed list where the
+ * family has one shape:
+ *
+ * - `<|…|>`: ChatML (`<|im_start|>`), Llama 3 (`<|start_header_id|>`, `<|eot_id|>`, reserved
+ *   tokens), gpt-oss harmony (`<|start|>`, `<|channel|>`, `<|message|>`), Phi (`<|user|>`, `<|end|>`);
+ * - `<｜…｜>` with full-width bars: DeepSeek (`<｜User｜>`, `<｜begin▁of▁sentence｜>`);
+ * - Gemma's `<start_of_turn>` and `<end_of_turn>`;
+ * - Mistral's bracketed control tokens (`[INST]`, `[SYSTEM_PROMPT]`, `[TOOL_RESULTS]`, …), named
+ *   one by one because a bracketed capital word is also an ordinary subject tag (`[SPAM]`).
+ *
+ * Not covered: tokens that are no turn boundary (Qwen's `<tool_call>`), Llama 2's `<<SYS>>` (plain
+ * text to its tokenizer), and `<s>`/`</s>`, which HTML mail is full of.
+ *
+ * Defanged, not removed: the opening `<` or `[` becomes its HTML entity, which a reader still reads
+ * and no tokenizer matches. Idempotent, since the defanged form no longer starts with `<` or `[`.
+ */
+const TURN_TOKEN = new RegExp(
+  "<(?=\\|[A-Za-z0-9_]{1,64}\\|>)" +
+    "|<(?=\uFF5C[^\\s<>\uFF5C]{1,64}\uFF5C>)" +
+    "|<(?=(?:start|end)_of_turn>)" +
+    "|\\[(?=/?(?:INST|SYSTEM_PROMPT|AVAILABLE_TOOLS|TOOL_RESULTS|TOOL_CALLS|TOOL_CONTENT|THINK)\\])",
+  "g",
+);
+
+/** `s` with every chat-template turn token defanged — see `TURN_TOKEN`. */
+export function defangTurnTokens(s: string): string {
+  return s.replace(TURN_TOKEN, (c) => (c === "<" ? "&lt;" : "&#91;"));
+}
+
+/**
+ * Deep-sanitize a structured tool result: hidden characters stripped, turn tokens defanged.
  *
  * `structuredContent` is the machine-readable half of every result and never
  * passes through the text fence, so without this the sanitizer would cover only
@@ -60,7 +98,7 @@ export function stripHiddenChars(s: string): string {
  * `z.record` in the tool layer), so keys are server-owned and left untouched.
  */
 export function sanitizeStructured<T>(value: T): T {
-  if (typeof value === "string") return stripHiddenChars(value) as T;
+  if (typeof value === "string") return defangTurnTokens(stripHiddenChars(value)) as T;
   if (Array.isArray(value)) return value.map((v) => sanitizeStructured(v)) as T;
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
@@ -73,14 +111,22 @@ export function sanitizeStructured<T>(value: T): T {
 const FENCE_TAG = "untrusted-tool-output";
 const FENCE_BREAKOUT = new RegExp(`<(/?)(${FENCE_TAG})`, "gi");
 
+/** A fresh fence id: 64 random bits, so content written before the call cannot carry it. */
+export const newFenceId = (): string => randomBytes(8).toString("hex");
+
 /**
- * Wrap tool output in an untrusted-content fence. A literal `<untrusted-tool-output`
- * or `</untrusted-tool-output` inside the content is defanged (`<` → `&lt;`) so the
- * fence cannot be closed from inside.
+ * Wrap tool output in an untrusted-content fence that opens and closes with the same random id,
+ * `<untrusted-tool-output id="…">` … `</untrusted-tool-output id="…">`.
+ *
+ * Two defenses against closing it from inside. A literal `<untrusted-tool-output` or
+ * `</untrusted-tool-output` in the content is defanged (`<` → `&lt;`); that catches the exact
+ * spelling only, while a model also reads `< /untrusted-tool-output>` or an underscore variant as a
+ * closing tag. The id covers those: the mail was written before the call, so no variant of the
+ * closing tag inside it can carry the id the real one has.
  */
-export function fenceOutput(s: string): string {
-  const safe = stripHiddenChars(s).replace(FENCE_BREAKOUT, "&lt;$1$2");
-  return `<${FENCE_TAG}>\n${safe}\n</${FENCE_TAG}>`;
+export function fenceOutput(s: string, id: string = newFenceId()): string {
+  const safe = defangTurnTokens(stripHiddenChars(s)).replace(FENCE_BREAKOUT, "&lt;$1$2");
+  return `<${FENCE_TAG} id="${id}">\n${safe}\n</${FENCE_TAG} id="${id}">`;
 }
 
 /**

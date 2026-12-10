@@ -722,9 +722,11 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
   warning, not a refusal: unlike a missing bearer token this needs an *authorized* client, and
   existing deployments depend on the current behaviour). A `read`-tier deployment is silent — it
   never registers the tool.
-- **Untrusted-content fencing.** Every tool result is wrapped in `<untrusted-tool-output>` markers
-  and stripped of invisible/BiDi-override characters, so clients can tell quoted mail content from
-  instructions. The strip also covers Unicode tag characters and the variation selectors supplement
+- **Untrusted-content fencing.** Every tool result is wrapped in `<untrusted-tool-output id="…">`
+  markers, with a random id per call that no closing tag inside a mail can carry, and stripped of
+  invisible/BiDi-override characters, so clients can tell quoted mail content from instructions.
+  Chat-template turn tokens such as `<|im_start|>` or `[INST]`, which a local model's tokenizer
+  would read as a new turn, are defanged. The strip also covers Unicode tag characters and the variation selectors supplement
   (invisible ASCII smuggling), and it applies to `structuredContent` as well as the text copy — a
   client reading the machine-readable half gets the same sanitized content.
 - **Live API, no copy.** No mailbox mirror or search index is stored anywhere. The only local state

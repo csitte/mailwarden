@@ -130,8 +130,13 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
    any account is accepted (`--account` names a file, not an address).
 7. **A fence the content cannot guess.** `gogcli --wrap-untrusted` marks each content field with a
    random id per call and neutralises chat-template tokens (`<|im_start|>`, `[INST]`) inside it
-   (`internal/outfmt/untrusted.go`). Our fence has a fixed tag (a literal one inside is defanged).
-   Worth weighing whether a per-call nonce adds anything on top.
+   (`internal/outfmt/untrusted.go`). Built, unreleased. Weighed on 10 December 2026: the nonce adds
+   a little, since our defang caught only the exact closing tag and a model also reads near misses
+   (`< /untrusted-tool-output>`) as one; the fence now opens and closes with a random id per call.
+   The tokens add more, for a local model whose tokenizer parses them out of text; they are defanged
+   (`<` → `&lt;`) rather than replaced, by family where possible, in both copies of a result.
+   Not taken over: wrapping each field of `structuredContent`, which would put markers into data a
+   client validates against the `outputSchema`.
 8. **Measure `gogcli`'s label lifting.** It moves system labels from the query into `labelIds`
    before searching (`gmail_search_labels.go`). Whether that avoids the thread read-state drift
    `search` re-verifies against is unmeasured; `scripts/probe-reverify.mjs` could say.

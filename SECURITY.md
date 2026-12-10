@@ -211,6 +211,18 @@ Model can't tell quoted mail from a command.
 - **Output fencing.** Every tool result is wrapped in `<untrusted-tool-output>` markers and stripped
   of invisible / BiDi-override characters, so the client can distinguish mailbox content from
   `mailwarden`'s own output.
+- **A fence id the mail cannot know.** The fence opens and closes with the same random id, 64 bits
+  drawn per call (`<untrusted-tool-output id="…">`), and the server `instructions` say a result ends
+  only at the tag that repeats it. A literal fence tag inside the content is defanged, but only in
+  its exact spelling; a model may also read `< /untrusted-tool-output>` or an underscore variant as
+  a close. The id is what such a variant lacks, since the mail was written before the id was drawn.
+- **Chat-template turn tokens defanged.** `<|im_start|>`, `<|eot_id|>`, `<start_of_turn>`, `[INST]`
+  and their kin are text to a hosted model API, but a local stack whose tokenizer parses special
+  tokens out of input (the Hugging Face default) reads them as a new system or user turn. Their
+  first character becomes its HTML entity (`&lt;|im_start|>`), readable and no longer a token, in
+  both copies of a result. Covered as families where the family has one shape (`<|…|>`, DeepSeek's
+  full-width bars), by name where it does not (Gemma, Mistral); not covered are tokens that open no
+  turn and `<s>`, which HTML mail is full of (`src/sanitize.ts`).
 - **Both copies are sanitized, not just the readable one.** Each result ships twice: as fenced text
   and as `structuredContent` for clients that read the `outputSchema`. Both are built from one
   already-stripped object, so a payload hidden in the mail cannot ride in on the machine-readable
