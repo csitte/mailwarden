@@ -162,6 +162,14 @@ describe("parsePastedPath", () => {
     expect(parsePastedPath("~/Downloads/c.json", home, cwd)).toBe(path.join(home, "Downloads/c.json"));
     expect(parsePastedPath("c.json", home, cwd)).toBe(path.join(cwd, "c.json"));
   });
+
+  // A file dragged into a macOS terminal; on Windows the backslash is the separator and stays.
+  it("undoes shell escapes except on Windows", () => {
+    expect(parsePastedPath("/Users/u/Downloads/client_secret_x\\ \\(1\\).json", home, cwd, false)).toBe(
+      path.resolve("/Users/u/Downloads/client_secret_x (1).json"),
+    );
+    expect(parsePastedPath("C:\\Users\\u\\c.json", home, cwd, true)).toBe(path.resolve("C:\\Users\\u\\c.json"));
+  });
 });
 
 describe("clientIdHint", () => {

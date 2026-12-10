@@ -129,7 +129,9 @@ export async function guideToCredentials(credPath: string, d: GuideDeps): Promis
   p.say(renderSteps([projectStep()], 1));
   let projectId: string | undefined;
   for (;;) {
-    const answer = await p.ask("\nProject ID (Enter to skip; the links then open on the project the console last showed): ");
+    const answer = await p.ask(
+      "\nProject ID, not its name (Enter to skip; the links then open on the project the console last showed): ",
+    );
     if (answer === null) return false;
     const id = answer.trim();
     if (id === "") break;

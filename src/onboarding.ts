@@ -164,7 +164,10 @@ export function projectStep(): SetupStep {
   return {
     title: "Create a Google Cloud project (free, no billing account needed)",
     url: `${CONSOLE}/projectcreate`,
-    todo: ["Name it anything, e.g. mailwarden → Create.", "Note the project ID shown under the name."],
+    todo: [
+      "Name it anything, e.g. mailwarden → Create.",
+      "Note the project ID shown under the name: Google usually adds digits (mailwarden-480512).",
+    ],
   };
 }
 
@@ -228,12 +231,16 @@ export function pickDownloadedClient(entries: DownloadEntry[]): DownloadEntry | 
 
 /**
  * A path as a person pastes it: Windows' "Copy as path" wraps it in quotes, a shell user writes
- * `~/`. Relative paths are taken from the working directory, as any CLI argument would be.
+ * `~/`, and a file dragged into a macOS or Linux terminal arrives shell-escaped
+ * (`client_secret_x\ \(1\).json`). The escapes are undone except on Windows, where a backslash is
+ * the separator. Relative paths are taken from the working directory, as any CLI argument would be.
  */
-export function parsePastedPath(input: string, home: string, cwd: string): string {
+export function parsePastedPath(input: string, home: string, cwd: string, windows = process.platform === "win32"): string {
   let p = input.trim();
   if (p.length >= 2 && ((p.startsWith('"') && p.endsWith('"')) || (p.startsWith("'") && p.endsWith("'")))) {
     p = p.slice(1, -1);
+  } else if (!windows) {
+    p = p.replace(/\\(.)/g, "$1");
   }
   if (p === "~" || p.startsWith("~/") || p.startsWith("~\\")) p = path.join(home, p.slice(1));
   return path.resolve(cwd, p);

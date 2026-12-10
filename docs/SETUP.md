@@ -164,8 +164,8 @@ Choice [2]:
 ```
 
 It asks Google only for the access that choice needs. It does not ask when `MAILWARDEN_TOOLS` (or
-`MAILWARDEN_READONLY=1`) is set, nor when its input is not a terminal; `--tools read,manage` gives
-the answer on the command line. The server must run with the same choice: when it differs from
+`MAILWARDEN_READONLY=1`) is set, nor unless both its input and its output are a terminal (so not
+under `2>&1 | tee log`); `--tools read,manage` gives the answer on the command line. The server must run with the same choice: when it differs from
 the default, the success line is followed by the `MAILWARDEN_TOOLS=…` to put in the server's
 environment, as a ready `claude mcp add` command.
 

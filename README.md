@@ -775,8 +775,8 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
    claude mcp add mailwarden -- npx -y mailwarden
    ```
    `npx` fetches and runs the published package, no clone or build step. If you chose tools other
-   than the default set in step 2, its last lines print this command with the `MAILWARDEN_TOOLS`
-   the server needs. Other clients: [Connect](#connect).
+   than the default set in step 2, its success line is followed by this command with the
+   `MAILWARDEN_TOOLS` the server needs. Other clients: [Connect](#connect).
 
 ### Try it without a Google account
 
@@ -818,12 +818,13 @@ First time setting up a Google OAuth app? Follow the **[step-by-step setup guide
    ```bash
    npx -y mailwarden --auth
    ```
-   On a terminal it guides you through step 1 when `credentials.json` is missing, and asks which
+   On a terminal it guides you through steps 1 and 2 when `credentials.json` is missing, and asks which
    tool tiers to authorize unless `MAILWARDEN_TOOLS` already says; `--tools read,manage` answers
    that on the command line (for scripts and agents, which are never asked).
-   Scopes requested: `gmail.readonly` (read), `gmail.messages.modify` (label/archive/trash),
+   Scopes requested with the default tools: `gmail.readonly` (read), `gmail.messages.modify` (label/archive/trash),
    `gmail.labels` (create and recolour labels) and `gmail.settings.basic` (filter management only).
-   Gmail refuses to send with that token — see **Tokens that cannot send** above. If you authorized
+   With `read` alone only `gmail.readonly`; with `drafts`, `gmail.modify`, which Google accepts for
+   sending (see **Drafts**). Gmail refuses to send with the default set's token — see **Tokens that cannot send** above. If you authorized
    a version before 0.36.0, your token carries `gmail.modify` instead, which can send: it keeps
    working, and re-running `--auth` once replaces it.
    **No browser on this machine** (a server, an SSH session, an agent host such as OpenClaw)? Run
