@@ -118,6 +118,16 @@ export const ALLOWED = [
     why: "A record of the roadmap item being built, naming the scopes and the measurement. Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 insufficient scope on messages.send and drafts.send for gmail.readonly+gmail.messages.modify+gmail.labels, with and without gmail.settings.basic, against 400 Recipient address required for the gmail.modify control in the same run.",
   },
   {
+    file: "docs/SETUP.md",
+    excerpt: "Google accepts the scope this needs (gmail.modify) for sending too; mailwarden registers no tool that sends",
+    why: "The tier menu of `--auth` quoted as the terminal prints it (test/onboarding.test.ts holds the copy equal to tierMenu()); the same sentence as the src/onboarding.ts entry: it says gmail.modify is accepted for sending and grounds the promise in the tool surface.",
+  },
+  {
+    file: "src/onboarding.ts",
+    excerpt: "(gmail.modify) for sending too; mailwarden registers no tool that sends",
+    why: "The drafts line of the tier menu `--auth` shows: it says outright that Google accepts gmail.modify for sending and grounds the promise in the tool surface, the distinction this guard exists for. A test (test/onboarding.test.ts) holds that only this line asks for gmail.modify.",
+  },
+  {
     file: "src/doctor.ts",
     excerpt: "because a fresh --auth gives a token that cannot send",
     why: "Only reached when no enabled tier needs gmail.modify (grantCanSend on the required set is false), i.e. never with the drafts tier. Measured 5 December 2026 (scripts/probe-scopes.mjs): 403 insufficient scope on messages.send and drafts.send for gmail.readonly+gmail.messages.modify+gmail.labels, with and without gmail.settings.basic, against 400 Recipient address required for the gmail.modify control in the same run.",

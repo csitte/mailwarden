@@ -757,11 +757,26 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
 
 ## Quick start
 
-```bash
-claude mcp add mailwarden -- npx -y mailwarden
-```
-
-That's the whole install — `npx` fetches and runs the published package, no clone or build step. You only need Google OAuth credentials once (below). To look around first, `--demo` needs none ([below](#try-it-without-a-google-account)).
+1. **Look around first** — an invented mailbox, no Google account and no setup
+   ([details below](#try-it-without-a-google-account)):
+   ```bash
+   claude mcp add mailwarden-demo -- npx -y mailwarden --demo
+   ```
+2. **Authorize your own mailbox**, once, in a terminal:
+   ```bash
+   npx -y mailwarden --auth
+   ```
+   Without an OAuth client yet, this walks you through Google Cloud: five console pages, each
+   linked directly, about five minutes, nothing to pay. It then finds the `client_secret_….json`
+   your browser downloaded and copies it into place. Next it asks which tools to allow (read only,
+   the default set, or the default set with drafts) and asks Google for just that access.
+3. **Connect:**
+   ```bash
+   claude mcp add mailwarden -- npx -y mailwarden
+   ```
+   `npx` fetches and runs the published package, no clone or build step. If you chose tools other
+   than the default set in step 2, its last lines print this command with the `MAILWARDEN_TOOLS`
+   the server needs. Other clients: [Connect](#connect).
 
 ### Try it without a Google account
 
@@ -803,6 +818,9 @@ First time setting up a Google OAuth app? Follow the **[step-by-step setup guide
    ```bash
    npx -y mailwarden --auth
    ```
+   On a terminal it guides you through step 1 when `credentials.json` is missing, and asks which
+   tool tiers to authorize unless `MAILWARDEN_TOOLS` already says; `--tools read,manage` answers
+   that on the command line (for scripts and agents, which are never asked).
    Scopes requested: `gmail.readonly` (read), `gmail.messages.modify` (label/archive/trash),
    `gmail.labels` (create and recolour labels) and `gmail.settings.basic` (filter management only).
    Gmail refuses to send with that token — see **Tokens that cannot send** above. If you authorized
@@ -1063,7 +1081,7 @@ those rules come from).
 | `MAILWARDEN_DRAFT_CONFIRM` | `off` → the `drafts` tier asks nobody: no dialog for a new recipient, a file from the disk, a mail's attachment or a sender other than the main address, on any client. For an operator whose own review of each draft in Gmail before sending is the check. `MAILWARDEN_CONFIRM=require` is still honoured. Unset (the default) keeps every dialog; any other value stops the start. Has no effect outside the `drafts` tier and sends nothing |
 | `MAILWARDEN_CALL_BUDGET` | seconds after which a long call starts no new step and reports what it left (default `45`; whole seconds from 10 to 3600, any other value stops the start). Checked by `bulk_modify` and `undo_bulk_modify` between write chunks and while reading labels back, by the sweep of `create_filter`, and by `bulk_unsubscribe` between requests: a write left over is in `failed` as not attempted (run `bulk_modify` again, without its one-time `previewToken`; for the sweep, `bulk_modify` on `applied.query`), threads not read back are counted in `verified.notReadInTime` — written, not checked. A step under way, such as one wait for Gmail's quota (about 20 s), can carry a call past it, so keep it well below your client's tool-call timeout (OpenClaw: 60 seconds unless `requestTimeoutMs` is raised) |
 | `MAILWARDEN_READONLY` | `1` → register only the read tools (search/get_thread/read_attachment/list_labels/list_snoozed/get_profile/what_changed/triage_digest/follow_ups/list_unsubscribe/list_subscriptions). Shorthand for `MAILWARDEN_TOOLS=read` |
-| `MAILWARDEN_TOOLS` | comma-separated tool tiers to advertise: `read`, `manage`, `filters`, `drafts` (default: `read,manage,filters` — `drafts` only when named). Also derives the OAuth scopes requested at `--auth`. E.g. `read,manage` drops the filter tools and their `gmail.settings.basic` scope; `read,drafts` reads and drafts, and needs `gmail.modify` |
+| `MAILWARDEN_TOOLS` | comma-separated tool tiers to advertise: `read`, `manage`, `filters`, `drafts` (default: `read,manage,filters` — `drafts` only when named). Also derives the OAuth scopes requested at `--auth`. `--tools <list>` on the command line sets it for that one run (`--auth`, `--check`, or the server itself). E.g. `read,manage` drops the filter tools and their `gmail.settings.basic` scope; `read,drafts` reads and drafts, and needs `gmail.modify` |
 | `MAILWARDEN_DEBUG` | `1` → print full errors with stack traces instead of a one-line message (for bug reports) |
 | `PORT` | HTTP port (default 8787) |
 | `MAILWARDEN_HOST` | HTTP bind address (default `127.0.0.1`; set e.g. `0.0.0.0` for remote hosting) |

@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A guided first run.** `mailwarden --auth` on a terminal without a `credentials.json` walks
+  through Google Cloud instead of stopping: create the project, enable the Gmail API, register the
+  app, publish it (the step whose omission ends the authorization after 7 days), create a Desktop
+  app client. Each step links straight to its console page, scoped to the project once its ID is
+  typed in. It then finds the newest `client_secret_….json` in the downloads folder (or takes a
+  pasted path, quotes from "Copy as path" included), checks it like any other client file, and
+  copies it into place after a yes, never over an existing one. Its first lines point at `--demo`
+  for anyone only looking. Through a pipe nothing is asked; the one-line message, which now
+  carries the console link too, stays as before.
+- **A tier choice at `--auth`.** On a terminal, unless `MAILWARDEN_TOOLS` or `MAILWARDEN_READONLY`
+  already decides, `--auth` asks which tools the authorization covers: read only, the default set,
+  or the default set with drafts, the one choice that needs `gmail.modify`. When the answer differs
+  from the default, the success line is followed by the `MAILWARDEN_TOOLS` the server needs, as a
+  ready `claude mcp add` command (with `MAILWARDEN_ACCOUNT` for a named account).
+- **`--tools <list>`** sets `MAILWARDEN_TOOLS` for one run, as `--account` does for the account:
+  `--auth --tools read` for a script or an agent, which are never asked; also for `--check`, the
+  server and `--demo`. A missing, empty, doubled or unknown value, or a near miss such as `-tools`,
+  stops the start rather than falling back to the default set.
 - **`--auth --manual`: authorize on a machine without a browser.** A server, an SSH session or an
   agent host such as OpenClaw can now be authorized from a browser anywhere: the run prints the
   consent address, and the address the browser ends on after approving (which does not load there)

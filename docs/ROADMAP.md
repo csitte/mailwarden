@@ -143,7 +143,16 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
 9. **Onboarding.** `byungkyu/gmail` (40,000 downloads) needs no Google Cloud project, because the
    vendor's own verified app holds every user's token and all mail passes its gateway. That is the
    price we will not pay, but the first steps can be shorter: `--demo` first, a guided setup with
-   direct Cloud Console links, a tier choice at `--auth`.
+   direct Cloud Console links, a tier choice at `--auth`. Built, unreleased: the README's quick
+   start opens with `--demo`; `--auth` on a terminal without a client file guides through the five
+   console pages and installs the downloaded file; it asks for the tiers unless configured, and
+   `--tools` answers on the command line. Not built: creating the project for the user, which needs
+   a Cloud token before the consent it leads to. Found on the way (Google's help, read 10 December
+   2026): a **Personal mode** for one Google account (`/auth/overview/personal`) creates the project
+   and the client in one step, with no publishing status, no 7-day expiry and no unverified-app
+   screen. It would drop three of the five steps; whether mailwarden's consent (Desktop client,
+   loopback, the undocumented `gmail.messages.modify`) works with it is not measured, so the guide
+   keeps the tried path until it is.
 
 Shipped: MCP SDK v2 / spec 2026-07-28 (step 1 in 0.32.0, step 2 in 0.35.0, see
 [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)).

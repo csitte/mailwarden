@@ -12,6 +12,7 @@ import {
   activeAccount,
   revokeStoredToken,
   tokenPath,
+  CRED_PATH,
 } from "./auth.js";
 import { Gmail } from "./gmail.js";
 import { sweepSnoozed } from "./snooze.js";
@@ -19,6 +20,15 @@ import { startHttp } from "./http.js";
 import { resolveEnabledTiers, scopeGapMessage, serverInstructions } from "./tiers.js";
 import { runDoctor } from "./doctor.js";
 import { resolveAttachDir } from "./attach.js";
+import { readToolsArg, serverConfigHint, tiersConfigured, toolsValue } from "./onboarding.js";
+import {
+  chooseTiers,
+  credentialsAbsent,
+  defaultGuideDeps,
+  guideToCredentials,
+  interactiveTerminal,
+  terminalPrompter,
+} from "./onboarding-io.js";
 import {
   CliError,
   debugEnabled,
@@ -112,6 +122,9 @@ async function main(): Promise<void> {
   // instead of being pre-empted by a throw.
   const accountArg = readAccountArg(args);
   if (accountArg !== undefined) process.env.MAILWARDEN_ACCOUNT = accountArg;
+  // `--tools <list>` the same way, for MAILWARDEN_TOOLS: one value for the consent and the server.
+  const toolsArg = readToolsArg(args);
+  if (toolsArg !== undefined) process.env.MAILWARDEN_TOOLS = toolsArg;
 
   const mode = resolveMode(args);
   // Refused next to any mode but `--auth`, so it is read before `--demo` and `--check` take over.
@@ -164,6 +177,22 @@ async function main(): Promise<void> {
     // `--force` deliberately replaces a token that belongs to a DIFFERENT mailbox. Without it,
     // that case aborts before anything is written (auth.ts, tokenOverwriteVerdict).
     const force = args.includes("--force");
+    // A person at the terminal is guided (ROADMAP Next 9): to a credentials.json when there is
+    // none, then to a choice of tiers when nothing configured them. Through a pipe nothing is
+    // asked; the run reports what is missing, as before.
+    if (interactiveTerminal()) {
+      const prompter = terminalPrompter();
+      if (await credentialsAbsent(CRED_PATH)) {
+        if (!(await guideToCredentials(CRED_PATH, defaultGuideDeps(prompter)))) {
+          throw new CliError("Setup stopped before an OAuth client was saved. Run `mailwarden --auth` again to continue.");
+        }
+      }
+      if (!tiersConfigured(process.env)) {
+        const tiers = await chooseTiers(prompter);
+        if (!tiers) throw new CliError("Setup stopped before the tools were chosen; nothing was authorized.");
+        process.env.MAILWARDEN_TOOLS = toolsValue(tiers);
+      }
+    }
     const client = await getAuth(true, { force, manual });
     // Prove the credential works end-to-end before declaring success — catches a
     // consent that completed but can't actually call Gmail (wrong scope, etc.).
@@ -175,12 +204,9 @@ async function main(): Promise<void> {
       console.error(
         `✓ mailwarden authorized as ${emailAddress}${label} — refresh token stored in ${tokenPath(account)}.`,
       );
-      if (account) {
-        console.error(
-          `  To use this account, start the server with MAILWARDEN_ACCOUNT=${account} ` +
-            "(add it to the MCP server's env).",
-        );
-      }
+      // The server reads its tiers and account from its own environment, not from this run.
+      const hint = serverConfigHint(resolveEnabledTiers(process.env), account);
+      if (hint) console.error(hint);
       console.error(helpFooter("ok"));
     } catch (err) {
       console.error(

@@ -169,10 +169,11 @@ export function helpFooter(state: "ok" | "problem"): string {
  * A bare positional argument, if any — i.e. a token that is neither a flag nor the value of
  * `--account`. `mailwarden --auth work` is almost certainly a forgotten `--account`, and silently
  * ignoring it would authorize (and overwrite) the DEFAULT account while the user believes they
- * created a named one. Returns the offending argument so the caller can name it.
+ * created a named one. Returns the offending argument so the caller can name it. The value of
+ * `--tools` is skipped like that of `--account` (the flag is read in src/onboarding.ts).
  */
 export function findStrayPositional(args: string[]): string | undefined {
-  return args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "--account");
+  return args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "--account" && args[i - 1] !== "--tools");
 }
 
 /**

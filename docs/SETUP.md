@@ -16,6 +16,11 @@ everyone doing it the first time, and for the two traps that cost real hours
 **Prerequisites:** Node.js ≥ 20.19 and a Google account. Nothing else — no server, no domain,
 no billing.
 
+**The short way:** run `npx -y mailwarden --auth` in a terminal. Without a `credentials.json` it
+walks you through steps 1 to 4 below, with a direct link to each console page, finds the file your
+browser downloaded and copies it into place; then it goes on with step 5. This page is the same
+path with the reasons, for when something on the way looks different.
+
 Want to see what it does before any of this? `npx -y mailwarden --demo` runs the server against
 an invented mailbox in memory, with no Google account and no setup — see
 [Try it without a Google account](../README.md#try-it-without-a-google-account).
@@ -143,7 +148,28 @@ knowing before you decide:
 npx -y mailwarden --auth
 ```
 
-What happens: a browser window opens on Google's consent page, you pick your account,
+What happens: on a terminal it first asks which tools to authorize:
+
+```
+Which tools should this authorization cover? It asks Google only for the access these need.
+  1  read
+     search and read mail; nothing in the mailbox changes
+  2  read, manage, filters  (default)
+     also label, archive, mark read, trash (recoverable), snooze, unsubscribe and Gmail filters
+  3  read, manage, filters, drafts
+     also save drafts in Gmail's Drafts for you to send.
+     Google accepts the scope this needs (gmail.modify) for sending too; mailwarden registers no tool that sends
+  Or type your own list, e.g. `read,drafts`.
+Choice [2]:
+```
+
+It asks Google only for the access that choice needs. It does not ask when `MAILWARDEN_TOOLS` (or
+`MAILWARDEN_READONLY=1`) is set, nor when its input is not a terminal; `--tools read,manage` gives
+the answer on the command line. The server must run with the same choice: when it differs from
+the default, the success line is followed by the `MAILWARDEN_TOOLS=…` to put in the server's
+environment, as a ready `claude mcp add` command.
+
+Then a browser window opens on Google's consent page, you pick your account,
 approve the scopes, and the terminal prints a success line. mailwarden stores
 the refresh token in `~/.mailwarden/token.json` (mode `0600`) — that's the only local state
 it keeps, and you never have to do this again on this machine.

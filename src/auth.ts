@@ -598,7 +598,10 @@ export function checkCredentials(raw: string | null, credPath: string): CredChec
   if (raw === null) {
     return {
       ok: false,
-      message: `No OAuth credentials found at ${credPath}. In Google Cloud Console create an OAuth client of type "Desktop app", download its JSON, and save it there. See docs/SETUP.md.`,
+      message:
+        `No OAuth credentials found at ${credPath}. Run \`mailwarden --auth\` in a terminal to be guided through ` +
+        `Google Cloud, or create an OAuth client of type "Desktop app" yourself ` +
+        `(https://console.cloud.google.com/auth/clients), download its JSON and save it there. See docs/SETUP.md.`,
     };
   }
   let parsed: unknown;
