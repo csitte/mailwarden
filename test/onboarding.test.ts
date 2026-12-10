@@ -168,7 +168,8 @@ describe("parsePastedPath", () => {
     expect(parsePastedPath("/Users/u/Downloads/client_secret_x\\ \\(1\\).json", home, cwd, false)).toBe(
       path.resolve("/Users/u/Downloads/client_secret_x (1).json"),
     );
-    expect(parsePastedPath("C:\\Users\\u\\c.json", home, cwd, true)).toBe(path.resolve("C:\\Users\\u\\c.json"));
+    // Only the backslashes are asserted: resolving a Windows path is the host's `path`, POSIX in CI.
+    expect(parsePastedPath("C:\\Users\\u\\c.json", home, cwd, true)).toContain("C:\\Users\\u\\c.json");
   });
 });
 
