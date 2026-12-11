@@ -42,6 +42,32 @@
       ],
       "caution": "The threads.list figure here is 132, one more than the 131 measured the evening before for the same query — a message arrived in between. Both are correct for their moment. What this measurement is FOR is the endpoint contrast (132/114 against 19/0), not the absolute count; quote it with its own date, never as '15.08.'."
     },
+    "label-lift-2026-12-11": {
+      "what": "Each query through threads.list twice in the same minute, with q alone and with gogcli's lifted system labels as labelIds, every hit re-read for its live labels (scripts/probe-label-lift.mjs, up to 300 threads a variant).",
+      "mailbox": "private mailbox, the one of threads-list-drift-2026-08-15 (default account on the PC)",
+      "date": "2026-12-11",
+      "endpoint": "threads.list",
+      "source": "run by the mailwarden session on 2026-12-11 with scripts/probe-label-lift.mjs; the output is reproduced in this entry and summarised in docs/ROADMAP.md, Next item 8",
+      "queries": [
+        { "query": "category:updates is:unread -in:inbox", "variant": "q only", "hits": 115, "stale": 115 },
+        { "query": "category:updates is:unread -in:inbox", "variant": "q + labelIds CATEGORY_UPDATES UNREAD", "hits": 115, "stale": 115 },
+        { "query": "category:updates is:unread", "variant": "q only", "hits": 115, "stale": 115 },
+        { "query": "category:updates is:unread", "variant": "q + labelIds CATEGORY_UPDATES UNREAD", "hits": 115, "stale": 115 },
+        { "query": "is:unread -in:inbox", "variant": "q only", "hits": 137, "stale": 137 },
+        { "query": "is:unread -in:inbox", "variant": "q + labelIds UNREAD", "hits": 137, "stale": 137 },
+        { "query": "category:promotions is:unread -in:inbox", "variant": "q only", "hits": 5, "stale": 5 },
+        { "query": "category:promotions is:unread -in:inbox", "variant": "q + labelIds CATEGORY_PROMOTIONS UNREAD", "hits": 5, "stale": 5 },
+        { "query": "is:unread", "variant": "q only", "hits": 137, "stale": 137 },
+        { "query": "is:unread", "variant": "q + labelIds UNREAD", "hits": 137, "stale": 137 },
+        { "query": "in:spam is:unread", "variant": "q only", "hits": 6, "stale": 0 },
+        { "query": "in:spam is:unread", "variant": "q + labelIds SPAM UNREAD", "hits": 6, "stale": 0 },
+        { "query": "(no q) labelIds UNREAD", "endpoint": "threads.list", "hits": 137 },
+        { "query": "is:unread", "endpoint": "messages.list", "hits": 0 },
+        { "query": "(no q) labelIds UNREAD", "endpoint": "messages.list", "hits": 0 }
+      ],
+      "control": "messages.list found no unread message at all, with q or with labelIds, so every threads.list hit for is:unread was stale; threads.list with labelIds UNREAD and no q returned 137 threads, the same count as is:unread.",
+      "caution": "Each variant returned the same thread ids as the other (none only in one). 100% stale here means the mailbox had no unread message that day, not that the drift grew; the counts are not comparable with the August rows, which had unread mail among the hits. The in:spam rows are gogcli's own reason for lifting (Gmail ignoring is:unread next to in:spam); in this mailbox both variants agreed and nothing was stale."
+    },
     "second-mailbox-2026-08-15": {
       "what": "A second mailbox measured the same way on the same day, as a control.",
       "mailbox": "business mailbox (gmail-csitte session)",

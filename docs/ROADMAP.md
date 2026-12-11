@@ -137,9 +137,14 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
    (`<` → `&lt;`) rather than replaced, by family where possible, in both copies of a result.
    Not taken over: wrapping each field of `structuredContent`, which would put markers into data a
    client validates against the `outputSchema`.
-8. **Measure `gogcli`'s label lifting.** It moves system labels from the query into `labelIds`
-   before searching (`gmail_search_labels.go`). Whether that avoids the thread read-state drift
-   `search` re-verifies against is unmeasured; `scripts/probe-reverify.mjs` could say.
+8. **`gogcli`'s label lifting: measured on 11 December 2026, not taken over.** It moves system
+   labels from the query into `labelIds` (`gmail_search_labels.go`). `scripts/probe-label-lift.mjs`
+   asked `threads.list` both ways in the same minute, in the mailbox the drift was first measured in
+   (`docs/measurements.json`, `label-lift-2026-12-11`): the same threads came back either way, and
+   every one of them still held no unread message. A control explains why: `threads.list` with
+   `labelIds: [UNREAD]` and no query at all returned the same stale threads, while `messages.list`
+   found no unread message in the mailbox. The stale read state sits in the thread's own labels,
+   which `labelIds` filters on as much as `q`. `search` keeps re-verifying; lifting would add nothing.
 9. **Onboarding.** `byungkyu/gmail` (40,000 downloads) needs no Google Cloud project, because the
    vendor's own verified app holds every user's token and all mail passes its gateway. That is the
    price we will not pay, but the first steps can be shorter: `--demo` first, a guided setup with
