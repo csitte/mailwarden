@@ -898,6 +898,15 @@ const SYSTEM_LABEL_IDS = new Set([
   "DRAFT",
 ]);
 
+/**
+ * The label name a write tool means by `given`. A label of exactly that name wins, so one literally
+ * named `&#91;INST]` stays reachable by its name (review MW01-N1); otherwise the turn tokens that
+ * listing defanged are restored, since a model passes back the name it was shown (MW01).
+ */
+function labelNameMeant(given: string, exists: (name: string) => boolean): string {
+  return exists(given) ? given : restoreTurnTokens(given);
+}
+
 /** True when a string is already a Gmail label *id* (vs. a human-readable name). */
 export function looksLikeLabelId(s: string): boolean {
   return SYSTEM_LABEL_IDS.has(s) || s.startsWith("CATEGORY_") || /^Label_/.test(s);
@@ -1544,10 +1553,11 @@ export class Gmail {
    * create label X" without creating it. Order and duplicates as given.
    */
   async unknownLabelNames(given: string[]): Promise<string[]> {
-    const names = given.map(restoreTurnTokens);
-    const candidates = names.filter((s) => !looksLikeLabelId(s));
-    if (candidates.length === 0) return [];
+    if (given.every(looksLikeLabelId)) return [];
     const existing = new Set((await this.listLabels()).map((l) => l.name.toLowerCase()));
+    const candidates = given
+      .filter((s) => !looksLikeLabelId(s))
+      .map((s) => labelNameMeant(s, (n) => existing.has(n.toLowerCase())));
     return candidates.filter((s) => !existing.has(s.toLowerCase()));
   }
 
@@ -1556,10 +1566,7 @@ export class Gmail {
     addGiven: string[],
     removeGiven: string[],
   ): Promise<{ addLabelIds: string[]; removeLabelIds: string[] }> {
-    // A name as the model was shown it: `[INST]` is listed as `&#91;INST]` (MW01).
-    const add = addGiven.map(restoreTurnTokens);
-    const remove = removeGiven.map(restoreTurnTokens);
-    const needsLookup = [...add, ...remove].some((s) => !looksLikeLabelId(s));
+    const needsLookup = [...addGiven, ...removeGiven].some((s) => !looksLikeLabelId(s));
     // Keyed lowercase: Gmail label names are unique case-insensitively, and a
     // case-sensitive miss would send `add` into ensureLabel, whose create the
     // API then rejects as a name conflict.
@@ -1567,6 +1574,10 @@ export class Gmail {
     if (needsLookup) {
       for (const l of await this.listLabels()) byName.set(l.name.toLowerCase(), l.id);
     }
+    // A name as the model was shown it: `[INST]` is listed as `&#91;INST]` (MW01).
+    const meant = (s: string) => labelNameMeant(s, (n) => byName.has(n.toLowerCase()));
+    const add = addGiven.map(meant);
+    const remove = removeGiven.map(meant);
 
     // The draft mark is what lets update_draft overwrite a draft, so no label tool may set it:
     // a prompt-injected "label that draft MCP/Composed" would otherwise hand a draft the user wrote
@@ -2042,13 +2053,18 @@ export class Gmail {
    * (the snooze label, a triage bucket) was created long before anyone wanted it coloured.
    */
   async ensureLabel(given: string, color?: LabelColor): Promise<string> {
-    const name = restoreTurnTokens(given);
-    const existing = (await this.listLabels()).find(
-      (l) => l.name.toLowerCase() === name.toLowerCase(),
-    );
+    return (await this.ensureLabelNamed(given, color)).id;
+  }
+
+  /** `ensureLabel` with the name the label carries in Gmail, which `create_label` reports (MW01-N2). */
+  async ensureLabelNamed(given: string, color?: LabelColor): Promise<{ id: string; name: string }> {
+    const labels = await this.listLabels();
+    const find = (n: string) => labels.find((l) => l.name.toLowerCase() === n.toLowerCase());
+    const name = labelNameMeant(given, (n) => find(n) !== undefined);
+    const existing = find(name);
     if (existing) {
       if (color) await this.setLabelColor(existing.id, color, existing.type);
-      return existing.id;
+      return { id: existing.id, name: existing.name };
     }
     const res = await this.req(() =>
       this.api.users.labels
@@ -2065,7 +2081,7 @@ export class Gmail {
           throw color ? colorRejection(err) : err;
         }),
     );
-    return res.data.id!;
+    return { id: res.data.id!, name: res.data.name ?? name };
   }
 
   /**

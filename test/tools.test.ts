@@ -791,7 +791,8 @@ describe("tool results — structured content + fenced text", () => {
     });
 
     expect(created).toHaveLength(0);
-    expect(res.structuredContent).toEqual({ id: "Label_9", name: "todo" });
+    // The name the label carries in Gmail, not the one typed (review MW01-N2).
+    expect(res.structuredContent).toEqual({ id: "Label_9", name: "ToDo" });
   });
 
   it("bulk_modify verify:true reports what landed — and does not claim it without the flag", async () => {

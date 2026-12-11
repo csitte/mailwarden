@@ -1278,7 +1278,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode, callBu
     "create_label",
     {
       description:
-        "Create a user label and return its id. Idempotent: if the name already exists (case-insensitive), its existing id is returned and nothing is created. " +
+        "Create a user label and return its id and the name Gmail holds for it. Idempotent: if the name already exists (case-insensitive), its existing id and name are returned and nothing is created. " +
         "Nested labels: separate levels with '/' (e.g. 'Clients/Acme') — each missing parent level is created too. " +
         "Colour: pass backgroundColor AND textColor together as '#rrggbb' (Gmail rejects one without the other, and accepts only colours from its own palette). " +
         "Giving a colour for a label that already exists RECOLOURS it — that is how an existing label, such as the snooze label, gets a colour. " +
@@ -1300,8 +1300,9 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode, callBu
     },
     async ({ name, backgroundColor, textColor }) => {
       const color = resolveLabelColor(backgroundColor, textColor);
-      const id = await (await client()).ensureLabel(name, color);
-      return ok({ id, name, ...(color ? { color } : {}) });
+      // The name Gmail holds, not the one given: `&#91;INST]` finds or makes `[INST]` (MW01-N2).
+      const label = await (await client()).ensureLabelNamed(name, color);
+      return ok({ id: label.id, name: label.name, ...(color ? { color } : {}) });
     },
   );
 

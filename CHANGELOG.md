@@ -76,7 +76,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bracketed control tokens by name, so a subject tag like `[SPAM]` stays. A label literally named
   `[INST]` now comes back as `&#91;INST]`; a write tool (`modify_labels`, `bulk_modify`, `create_label`,
   `create_filter`) takes that form back as the label it names, so passing on the name as shown neither misses
-  the label nor creates a second one beside it. `export_thread` writes turn tokens as the mail has them: a
+  the label nor creates a second one beside it. A label literally named `&#91;INST]` still wins under its own
+  name. `create_label` now answers with the name the label carries in Gmail, not the one typed (`todo`
+  that found `ToDo` says `ToDo`). `export_thread` writes turn tokens as the mail has them: a
   file on disk is no model context. Modelled on `gogcli --wrap-untrusted` (read 9 December
   2026), which replaces such tokens instead of defanging them. Anything that stripped the fence with
   a fixed `<untrusted-tool-output>` pattern needs to allow the id.

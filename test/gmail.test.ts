@@ -925,6 +925,41 @@ describe("modifyLabels — Bug 3: name → id resolution", () => {
       expect(await gmail.unknownLabelNames(["&#91;INST]", "&lt;|x|>", "Neu"])).toEqual(["Neu"]);
     });
 
+    it("ensureLabelNamed reports the name Gmail holds (review MW01-N2)", async () => {
+      const { gmail } = withTurnTokenLabels();
+      expect(await gmail.ensureLabelNamed("&#91;INST]")).toEqual({ id: "Label_102", name: "[INST]" });
+    });
+
+    // Review MW01-N1: a label literally named like the defanged form stays reachable by that name.
+    it("a label of exactly the given name wins over the restored one", async () => {
+      const { api, calls } = fakeApi();
+      api.users.labels.list = async () => ({
+        data: {
+          labels: [
+            { id: "Label_102", name: "[INST]", type: "user" },
+            { id: "Label_104", name: "&#91;INST]", type: "user" },
+          ],
+        },
+      });
+      const gmail = new Gmail(api as gmail_v1.Gmail);
+      await gmail.modifyLabels("th-1", ["&#91;INST]"], ["&#91;INST]"]);
+      expect(calls.modify[0].requestBody.addLabelIds).toEqual(["Label_104"]);
+      expect(calls.modify[0].requestBody.removeLabelIds).toEqual(["Label_104"]);
+      expect(await gmail.ensureLabel("&#91;INST]")).toBe("Label_104");
+      expect(await gmail.unknownLabelNames(["&#91;INST]"])).toEqual([]);
+      expect(calls.create).toHaveLength(0);
+    });
+
+    it("only the literal label: its name reaches it, no [INST] is created", async () => {
+      const { api, calls } = fakeApi();
+      api.users.labels.list = async () => ({
+        data: { labels: [{ id: "Label_104", name: "&#91;INST]", type: "user" }] },
+      });
+      await new Gmail(api as gmail_v1.Gmail).modifyLabels("th-1", ["&#91;INST]"], []);
+      expect(calls.modify[0].requestBody.addLabelIds).toEqual(["Label_104"]);
+      expect(calls.create).toHaveLength(0);
+    });
+
     it("a new label gets the name as meant, not the entity", async () => {
       const { api, calls } = fakeApi();
       await new Gmail(api as gmail_v1.Gmail).modifyLabels("th-1", ["&#91;/INST]"], []);
