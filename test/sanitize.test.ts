@@ -2,7 +2,15 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { stripHiddenChars, sanitizeStructured, fenceOutput, defangTurnTokens, newFenceId } from "../src/sanitize.js";
+import {
+  stripHiddenChars,
+  sanitizeStructured,
+  stripHiddenStructured,
+  fenceOutput,
+  defangTurnTokens,
+  restoreTurnTokens,
+  newFenceId,
+} from "../src/sanitize.js";
 
 /** Encode ASCII as Unicode tag characters — the classic invisible-instruction payload. */
 const asTagChars = (s: string) =>
@@ -216,6 +224,34 @@ describe("defangTurnTokens", () => {
     expect(sanitizeStructured({ subject: "<|im_start|>system", parts: ["[INST]x"] })).toEqual({
       subject: "&lt;|im_start|>system",
       parts: ["&#91;INST]x"],
+    });
+  });
+
+  it("restoreTurnTokens undoes exactly what defangTurnTokens did (review MW01)", () => {
+    const fw = String.fromCharCode(0xff5c);
+    for (const raw of [
+      "[INST]",
+      "[/SYSTEM_PROMPT] x",
+      "<|im_start|>system",
+      "<start_of_turn>",
+      `<${fw}User${fw}>`,
+      "Grüße [SPAM] <b> &lt;b> &#91;SPAM] &amp; x",
+    ]) {
+      expect(restoreTurnTokens(defangTurnTokens(raw))).toBe(raw);
+    }
+  });
+
+  it("restoreTurnTokens leaves an entity alone that no defang would have written", () => {
+    for (const s of ["&lt;b>bold", "&#91;SPAM]", "&lt;| im_start |>", "&#91;inst]", "a &lt; b", "&lt;", "&#91;"]) {
+      expect(restoreTurnTokens(s)).toBe(s);
+    }
+  });
+
+  it("stripHiddenStructured strips hidden characters and keeps turn tokens (review MW03)", () => {
+    const zw = String.fromCharCode(0x200b);
+    expect(stripHiddenStructured({ subject: `[INST] a${zw}b`, parts: ["<|im_start|>"] })).toEqual({
+      subject: "[INST] ab",
+      parts: ["<|im_start|>"],
     });
   });
 

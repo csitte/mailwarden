@@ -87,6 +87,24 @@ export function defangTurnTokens(s: string): string {
 }
 
 /**
+ * The inverse of `defangTurnTokens`, for a name a write tool takes back from the model.
+ *
+ * A label named `[INST]` is listed as `&#91;INST]`, and a model passes back the name it was shown:
+ * resolved as given, it would miss the label and create a second one beside it (review
+ * grok-mailwarden MW01, 11 Dec 2026). Only an entity that `defangTurnTokens` would have written
+ * there is restored — one followed by a covered token — so an ordinary `&lt;` in a name stays as
+ * typed. Gmail is not model context, and the name is defanged again on its way back out.
+ */
+export function restoreTurnTokens(s: string): string {
+  return s.replace(/&lt;|&#91;/g, (entity: string, at: number) => {
+    const raw = entity === "&lt;" ? "<" : "[";
+    // 80 covers the longest token (a 64-character name between two bars and its brackets).
+    const ahead = s.slice(at + entity.length, at + entity.length + 80);
+    return defangTurnTokens(raw + ahead).startsWith(entity) ? raw : entity;
+  });
+}
+
+/**
  * Deep-sanitize a structured tool result: hidden characters stripped, turn tokens defanged.
  *
  * `structuredContent` is the machine-readable half of every result and never
@@ -98,11 +116,23 @@ export function defangTurnTokens(s: string): string {
  * `z.record` in the tool layer), so keys are server-owned and left untouched.
  */
 export function sanitizeStructured<T>(value: T): T {
-  if (typeof value === "string") return defangTurnTokens(stripHiddenChars(value)) as T;
-  if (Array.isArray(value)) return value.map((v) => sanitizeStructured(v)) as T;
+  return mapStrings(value, (s) => defangTurnTokens(stripHiddenChars(s)));
+}
+
+/**
+ * Hidden characters stripped from every string value, turn tokens left as written: for a copy
+ * that goes to disk rather than into a model's context (`export_thread`, review MW03).
+ */
+export function stripHiddenStructured<T>(value: T): T {
+  return mapStrings(value, stripHiddenChars);
+}
+
+function mapStrings<T>(value: T, f: (s: string) => string): T {
+  if (typeof value === "string") return f(value) as T;
+  if (Array.isArray(value)) return value.map((v) => mapStrings(v, f)) as T;
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) out[k] = sanitizeStructured(v);
+    for (const [k, v] of Object.entries(value)) out[k] = mapStrings(v, f);
     return out as T;
   }
   return value;

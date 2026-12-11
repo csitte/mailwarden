@@ -28,7 +28,7 @@ import {
   type MessageSelection,
   type TrimmedMessage,
 } from "./threadview.js";
-import { sanitizeStructured } from "./sanitize.js";
+import { restoreTurnTokens, stripHiddenStructured } from "./sanitize.js";
 import { markAsDownloaded } from "./motw.js";
 import { gmailWebLink } from "./weblink.js";
 
@@ -1543,7 +1543,8 @@ export class Gmail {
    * this is the dry-run counterpart of the auto-create, so a rehearsal can say "would
    * create label X" without creating it. Order and duplicates as given.
    */
-  async unknownLabelNames(names: string[]): Promise<string[]> {
+  async unknownLabelNames(given: string[]): Promise<string[]> {
+    const names = given.map(restoreTurnTokens);
     const candidates = names.filter((s) => !looksLikeLabelId(s));
     if (candidates.length === 0) return [];
     const existing = new Set((await this.listLabels()).map((l) => l.name.toLowerCase()));
@@ -1552,9 +1553,12 @@ export class Gmail {
 
   /** Resolve label ids/names for modify calls (names created in `add`, skipped in `remove`). */
   async resolveLabelIds(
-    add: string[],
-    remove: string[],
+    addGiven: string[],
+    removeGiven: string[],
   ): Promise<{ addLabelIds: string[]; removeLabelIds: string[] }> {
+    // A name as the model was shown it: `[INST]` is listed as `&#91;INST]` (MW01).
+    const add = addGiven.map(restoreTurnTokens);
+    const remove = removeGiven.map(restoreTurnTokens);
     const needsLookup = [...add, ...remove].some((s) => !looksLikeLabelId(s));
     // Keyed lowercase: Gmail label names are unique case-insensitively, and a
     // case-sensitive miss would send `add` into ensureLabel, whose create the
@@ -2037,7 +2041,8 @@ export class Gmail {
    * a mailbox already has — and the one that matters, since the label worth seeing at a glance
    * (the snooze label, a triage bucket) was created long before anyone wanted it coloured.
    */
-  async ensureLabel(name: string, color?: LabelColor): Promise<string> {
+  async ensureLabel(given: string, color?: LabelColor): Promise<string> {
+    const name = restoreTurnTokens(given);
     const existing = (await this.listLabels()).find(
       (l) => l.name.toLowerCase() === name.toLowerCase(),
     );
@@ -2436,8 +2441,9 @@ export class Gmail {
     // Fetch first: a thread that does not exist must not leave empty directories behind.
     const fetched = await this.fetchThread(threadId, true);
     // The same hidden-character stripping every tool result gets: zero-width and bidi
-    // controls the sender put in a header or body must not survive into a file either.
-    const messages = sanitizeStructured(fetched);
+    // controls the sender put in a header or body must not survive into a file either. Turn
+    // tokens stay as written: a file on disk is no model context, and the export is a copy (MW03).
+    const messages = stripHiddenStructured(fetched);
     const dest = await resolveLocalDest(destPath);
     const buf = Buffer.from(renderThread(threadId, messages, format, new Date()), "utf8");
     return { saved: await writeUnique(dest, buf), messageCount: messages.length, bytes: buf.length };

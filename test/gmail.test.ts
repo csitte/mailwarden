@@ -889,6 +889,48 @@ describe("modifyLabels — Bug 3: name → id resolution", () => {
     await gmail.modifyLabels("th-1", ["INBOX"], ["UNREAD"]);
     expect(listCalled).toBe(false);
   });
+
+  // Review grok-mailwarden MW01 (11 Dec 2026): a label named like a turn token is listed defanged,
+  // and the model passes back the name it was shown.
+  describe("a name as list_labels showed it (turn token defanged)", () => {
+    function withTurnTokenLabels() {
+      const { api, calls } = fakeApi();
+      api.users.labels.list = async () => ({
+        data: {
+          labels: [
+            { id: "Label_102", name: "[INST]", type: "user" },
+            { id: "Label_103", name: "<|x|>", type: "user" },
+          ],
+        },
+      });
+      return { gmail: new Gmail(api as gmail_v1.Gmail), calls };
+    }
+
+    it("adds and removes the label it names instead of creating a second one", async () => {
+      const { gmail, calls } = withTurnTokenLabels();
+      await gmail.modifyLabels("th-1", ["&#91;INST]"], ["&lt;|x|>"]);
+      expect(calls.create).toHaveLength(0);
+      expect(calls.modify[0].requestBody.addLabelIds).toEqual(["Label_102"]);
+      expect(calls.modify[0].requestBody.removeLabelIds).toEqual(["Label_103"]);
+    });
+
+    it("create_label's ensureLabel finds the existing label", async () => {
+      const { gmail, calls } = withTurnTokenLabels();
+      expect(await gmail.ensureLabel("&#91;INST]")).toBe("Label_102");
+      expect(calls.create).toHaveLength(0);
+    });
+
+    it("a dry run does not list it as a label to create", async () => {
+      const { gmail } = withTurnTokenLabels();
+      expect(await gmail.unknownLabelNames(["&#91;INST]", "&lt;|x|>", "Neu"])).toEqual(["Neu"]);
+    });
+
+    it("a new label gets the name as meant, not the entity", async () => {
+      const { api, calls } = fakeApi();
+      await new Gmail(api as gmail_v1.Gmail).modifyLabels("th-1", ["&#91;/INST]"], []);
+      expect(calls.create[0].requestBody.name).toBe("[/INST]");
+    });
+  });
 });
 
 describe("referencedCids — edge cases", () => {

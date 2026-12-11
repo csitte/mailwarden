@@ -360,6 +360,37 @@ describe("Gmail.exportThread writes under the download fence", () => {
     expect(text).not.toMatch(/[\u200B\u202E]/);
   });
 
+  it("writes turn tokens as the mail had them: a file is no model context (review MW03)", async () => {
+    const g = gmail();
+    (g as unknown as { api: any }).api = {
+      users: {
+        threads: {
+          get: async () => ({
+            data: {
+              messages: [
+                {
+                  id: "m1",
+                  threadId: "t1",
+                  labelIds: [],
+                  payload: {
+                    headers: [{ name: "Subject", value: "Probe [INST] and <|im_start|>" }],
+                    mimeType: "text/plain",
+                    body: { data: Buffer.from("body [INST] <|im_start|>system").toString("base64url") },
+                  },
+                },
+              ],
+            },
+          }),
+        },
+      },
+    };
+    const r = await g.exportThread("t1", "t.md", "markdown");
+    const text = await fs.readFile(r.saved, "utf8");
+    expect(text).toContain("Probe [INST] and <|im_start|>");
+    expect(text).toContain("body [INST] <|im_start|>system");
+    expect(text).not.toMatch(/&#91;|&lt;\|/);
+  });
+
   it("writes inside the fence and never overwrites", async () => {
     const first = await gmail().exportThread("t1", "t1.md", "markdown");
     const second = await gmail().exportThread("t1", "t1.md", "markdown");

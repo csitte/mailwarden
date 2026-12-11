@@ -74,7 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tokenizers do by default, a mail could open a system turn with it. Covered: the `<|…|>` family
   (ChatML, Llama 3, harmony, Phi), DeepSeek's full-width form, Gemma's turn tokens and Mistral's
   bracketed control tokens by name, so a subject tag like `[SPAM]` stays. A label literally named
-  `[INST]` now comes back as `&#91;INST]`. Modelled on `gogcli --wrap-untrusted` (read 9 December
+  `[INST]` now comes back as `&#91;INST]`; a write tool (`modify_labels`, `bulk_modify`, `create_label`,
+  `create_filter`) takes that form back as the label it names, so passing on the name as shown neither misses
+  the label nor creates a second one beside it. `export_thread` writes turn tokens as the mail has them: a
+  file on disk is no model context. Modelled on `gogcli --wrap-untrusted` (read 9 December
   2026), which replaces such tokens instead of defanging them. Anything that stripped the fence with
   a fixed `<untrusted-tool-output>` pattern needs to allow the id.
 - **Long calls stop at a time budget and report what they left.** `bulk_modify`, `undo_bulk_modify`,
