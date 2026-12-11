@@ -18,6 +18,7 @@ import { Gmail } from "./gmail.js";
 import { sweepSnoozed } from "./snooze.js";
 import { startHttp } from "./http.js";
 import { resolveEnabledTiers, scopeGapMessage, serverInstructions } from "./tiers.js";
+import { checkServerEnv } from "./server-env.js";
 import { runDoctor } from "./doctor.js";
 import { resolveAttachDir } from "./attach.js";
 import { readToolsArg, serverConfigHint, tiersConfigured, toolsValue } from "./onboarding.js";
@@ -135,9 +136,9 @@ async function main(): Promise<void> {
   // acts on a real authorization.
   if (demoRequested(args)) {
     enterDemoMode();
-    // A bad MAILWARDEN_TOOLS fails at start, as in every mode. MAILWARDEN_ATTACH_DIR is not read:
-    // the demo attaches no file from the disk.
-    resolveEnabledTiers(process.env);
+    // A bad MAILWARDEN_TOOLS or other server switch fails at start, as in every mode.
+    // MAILWARDEN_ATTACH_DIR is not read: the demo attaches no file from the disk.
+    checkServerEnv(process.env);
     if (mode === "http") {
       await startHttp(makeServer);
       return;
@@ -265,6 +266,9 @@ async function main(): Promise<void> {
     console.error(`✓ sweep: ${res.wokenCount} thread(s) resurfaced.${failNote}`);
     return;
   }
+
+  // The switches the tool layer reads, before the server says it runs (MW02).
+  checkServerEnv(process.env);
 
   if (mode === "http") {
     void warnAboutScopeGap();

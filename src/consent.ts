@@ -40,6 +40,7 @@ import crypto from "node:crypto";
 import readline from "node:readline";
 import { spawn } from "node:child_process";
 import { AddressInfo } from "node:net";
+import { CliError } from "./cli.js";
 
 /** How long to wait for the user to finish at Google before giving up. */
 export const CONSENT_TIMEOUT_MS = 5 * 60_000;
@@ -345,7 +346,7 @@ export async function runConsentFlow(opts: ConsentOptions): Promise<Credentials>
       res.end(verdict.body);
       // Once a code is being exchanged, a later bad callback ends nothing: the consent already
       // succeeded, and failing now would throw away the token Google is handing over.
-      if (verdict.reason !== null && !exchanging) finish(() => reject(new Error(verdict.reason!)));
+      if (verdict.reason !== null && !exchanging) finish(() => reject(new CliError(verdict.reason!)));
     });
 
     server.on("error", (e) => finish(() => reject(e)));
@@ -354,7 +355,7 @@ export async function runConsentFlow(opts: ConsentOptions): Promise<Credentials>
     const timer = setTimeout(
       () =>
         finish(() =>
-          reject(new Error("Timed out waiting for the browser consent to complete.")),
+          reject(new CliError("Timed out waiting for the browser consent to complete.")),
         ),
       timeoutMs,
     );
@@ -385,7 +386,7 @@ export async function runConsentFlow(opts: ConsentOptions): Promise<Credentials>
             const pasted = parsePastedRedirect(line, { path: redirectPath, state });
             if (pasted === null) return;
             if (pasted.kind === "code") exchange(pasted.code);
-            else if (pasted.kind === "fail") finish(() => reject(new Error(pasted.reason)));
+            else if (pasted.kind === "fail") finish(() => reject(new CliError(pasted.reason)));
             else console.error(`mailwarden: ${pasted.message}`);
           },
           () => {
@@ -395,7 +396,7 @@ export async function runConsentFlow(opts: ConsentOptions): Promise<Credentials>
             if (!manual || settled || exchanging) return;
             finish(() =>
               reject(
-                new Error(
+                new CliError(
                   "`--auth --manual` needs a terminal to paste the address into, and its input is closed. " +
                     "Run it in an interactive terminal (with ssh, a session that has one).",
                 ),

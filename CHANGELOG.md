@@ -127,6 +127,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directories that build their pages from the registry can link the project page and not only the
   repository. Takes effect in the registry with the next release.
 
+### Fixed
+- **A wrong server switch stops the start.** `MAILWARDEN_CONFIRM`, `MAILWARDEN_CALL_BUDGET`,
+  `MAILWARDEN_JOURNAL` and, with the `drafts` tier, `MAILWARDEN_DRAFT_CONFIRM` were read only when the
+  first client connected: the server announced itself as running and the client got "Internal server
+  error", with the reason only under `MAILWARDEN_DEBUG=1`. They are now read before the server starts,
+  which stops with the switch's own one-line message as the docs said, and `--check` names a wrong one.
+  Over stdio since 0.35.0, which builds the tools per connection; over `--http` since each switch was
+  added. Found in review for this release.
+- **An ended `--auth` says why without calling it unexpected.** A closed input under `--manual`, the
+  ten-minute timeout and a callback with the wrong state end with their message and the usual
+  `MAILWARDEN_DEBUG` hint, no longer with "(unexpected error …)".
+
 ## [0.36.0] - 2026-12-05
 
 ### Added

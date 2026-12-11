@@ -819,7 +819,7 @@ First time setting up a Google OAuth app? Follow the **[step-by-step setup guide
    npx -y mailwarden --auth
    ```
    On a terminal it guides you through steps 1 and 2 when `credentials.json` is missing, and asks which
-   tool tiers to authorize unless `MAILWARDEN_TOOLS` already says; `--tools read,manage` answers
+   tool tiers to authorize unless `MAILWARDEN_TOOLS` or `MAILWARDEN_READONLY=1` already says; `--tools read,manage` answers
    that on the command line (for scripts and agents, which are never asked).
    Scopes requested with the default tools: `gmail.readonly` (read), `gmail.messages.modify` (label/archive/trash),
    `gmail.labels` (create and recolour labels) and `gmail.settings.basic` (filter management only).

@@ -28,6 +28,7 @@ import type { Protection } from "./keystore.js";
 
 type KeyState = Awaited<ReturnType<typeof keystoreKeyState>>;
 import { helpFooter } from "./cli.js";
+import { checkServerEnv } from "./server-env.js";
 import { Gmail } from "./gmail.js";
 import { authScopesForTiers, grantCanSend, missingScopes, resolveEnabledTiers, scopeShort, sendingScopes, type ToolTier } from "./tiers.js";
 
@@ -337,6 +338,15 @@ export async function runDoctor(): Promise<number> {
   } catch (err) {
     console.error(`  ✗ Tool tiers: ${err instanceof Error ? err.message : String(err)}`);
     console.error("\n✗ Setup has problems — fix MAILWARDEN_TOOLS and re-run.");
+    return 1;
+  }
+  // The other switches the server reads at start (MAILWARDEN_CONFIRM, _CALL_BUDGET, _JOURNAL, the
+  // draft switches): a wrong one stops the server, so --check names it too (MW02).
+  try {
+    checkServerEnv(process.env);
+  } catch (err) {
+    console.error(`  ✗ Server settings: ${err instanceof Error ? err.message : String(err)}`);
+    console.error("\n✗ Setup has problems — fix that setting and re-run.");
     return 1;
   }
   const requiredScopes = authScopesForTiers(enabledTiers);
