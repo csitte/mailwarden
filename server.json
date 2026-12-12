@@ -7,12 +7,12 @@
     "source": "github"
   },
   "websiteUrl": "https://www.csitte.at/mailwarden/",
-  "version": "0.36.0",
+  "version": "0.37.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "mailwarden",
-      "version": "0.36.0",
+      "version": "0.37.0",
       "transport": {
         "type": "stdio"
       },
