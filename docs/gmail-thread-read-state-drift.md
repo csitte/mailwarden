@@ -10,7 +10,8 @@ the software it was found in. It was found while building
 [mailwarden](https://github.com/csitte/mailwarden), a Gmail MCP server; the last section says what
 that server does about it, and nothing before that section depends on it.
 
-- **Date of measurement:** 2026-08-15, with a follow-up the night after.
+- **Date of measurement:** 2026-08-15, with a follow-up the night after, and a third on
+  2026-12-11 asking whether a label filter avoids it (it does not).
 - **Access used:** read-only, metadata only. No subject, sender or body was fetched.
 - **Reproduction:** [`scripts/probe-reverify.mjs`](https://github.com/csitte/mailwarden/blob/main/scripts/probe-reverify.mjs)
   in your own mailbox; [`scripts/demo-reverify.mjs`](https://github.com/csitte/mailwarden/blob/main/scripts/demo-reverify.mjs)
@@ -83,6 +84,37 @@ So the honest statement is not "Gmail search is unreliable". It is narrower and 
 read-state query through `threads.list` inherits the lag. The same code asking `messages.list` does
 not.
 
+## A label filter reads the same stale state
+
+Measured on 2026-12-11 in the same mailbox, with
+[`scripts/probe-label-lift.mjs`](https://github.com/csitte/mailwarden/blob/main/scripts/probe-label-lift.mjs).
+The question was whether naming the read state as a label filter (`labelIds`) instead of, or next
+to, the search operator gets around the drift. At least one Gmail client,
+[gogcli](https://github.com/openclaw/gogcli), lifts system labels out of every query into
+`labelIds`.
+
+It does not get around it. That day the mailbox held no unread message at all:
+
+| Endpoint | `q` | `labelIds` | Hits |
+|---|---|---|--:|
+| `users.threads.list` | `is:unread` | — | 137 |
+| `users.threads.list` | `is:unread` | `UNREAD` | 137 |
+| `users.threads.list` | — | `UNREAD` | 137 |
+| `users.messages.list` | `is:unread` | — | 0 |
+| `users.messages.list` | — | `UNREAD` | 0 |
+
+Every thread in the first two rows was fetched again: none of the 137 had an unread message, and
+both rows returned the same threads. The third row needs no search query at all. So the stale value
+is not something the search operator brings in. It is the thread-level read state that
+`threads.list` filters on, by label as much as by query, while fetching the same thread shows no
+message carrying `UNREAD`.
+
+Two cautions. The 100% here says the mailbox had nothing unread that day; it does not say the drift
+grew, and it is not comparable with the August figures, which had genuinely unread mail among the
+hits. And gogcli's stated reason for lifting — Gmail ignoring `is:unread` next to `in:spam` unless
+it is also a label filter — did not show in this mailbox: both forms of `in:spam is:unread` returned
+the same 6 threads, none stale.
+
 ## A second mailbox did not drift at all
 
 The business mailbox returned zero raw-index hits for `is:unread`, although it is read-marked
@@ -116,6 +148,7 @@ In your own mailbox — read-only, metadata only, printing counts and label name
 git clone https://github.com/csitte/mailwarden && cd mailwarden
 npm install && npm run build
 node scripts/probe-reverify.mjs
+node scripts/probe-label-lift.mjs   # the label-filter comparison and the endpoint control
 ```
 
 Without any Google account, against a fake Gmail API whose index is deliberately stale:

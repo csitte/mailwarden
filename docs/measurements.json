@@ -47,7 +47,7 @@
       "mailbox": "private mailbox, the one of threads-list-drift-2026-08-15 (default account on the PC)",
       "date": "2026-12-11",
       "endpoint": "threads.list",
-      "source": "run by the mailwarden session on 2026-12-11 with scripts/probe-label-lift.mjs; the output is reproduced in this entry and summarised in docs/ROADMAP.md, Next item 8",
+      "source": "run by the mailwarden session on 2026-12-11 with scripts/probe-label-lift.mjs; the output is reproduced in this entry and summarised in docs/ROADMAP.md, Next item 8, and in docs/gmail-thread-read-state-drift.md",
       "queries": [
         { "query": "category:updates is:unread -in:inbox", "variant": "q only", "hits": 115, "stale": 115 },
         { "query": "category:updates is:unread -in:inbox", "variant": "q + labelIds CATEGORY_UPDATES UNREAD", "hits": 115, "stale": 115 },
