@@ -14,6 +14,7 @@ import {
   readToolsArg,
   renderSteps,
   serverConfigHint,
+  projectStep,
   setupSteps,
   tierMenu,
   tiersConfigured,
@@ -137,6 +138,18 @@ describe("the Google Cloud steps", () => {
     expect(text).toContain("7 days");
     expect(text).toContain("Desktop app");
     expect(text).toContain("Download JSON");
+  });
+
+  // Todo #234 (12 Dec 2026): after Create the console's top bar kept the previous project, the
+  // guide ran on that one, and every step looked done. Say where the new ID is and what "done" means.
+  it("says where the new project's ID is and what an already-done step means", () => {
+    const first = renderSteps([projectStep()], 1);
+    expect(first).toMatch(/Before you click Create, note the project ID/);
+    expect(first).toMatch(/top bar may still show your previous project/);
+    const text = renderSteps(setupSteps(), 2);
+    expect(text).toMatch(/already reads API enabled\? Then the link opened an existing project/);
+    expect(text).toMatch(/already shows an app name/);
+    expect(text).toMatch(/user type reads Personal/);
   });
 });
 

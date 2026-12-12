@@ -165,8 +165,9 @@ export function projectStep(): SetupStep {
     title: "Create a Google Cloud project (free, no billing account needed)",
     url: `${CONSOLE}/projectcreate`,
     todo: [
-      "Name it anything, e.g. mailwarden → Create.",
-      "Note the project ID shown under the name: Google usually adds digits (mailwarden-480512).",
+      "Name it anything, e.g. mailwarden. Before you click Create, note the project ID shown",
+      "under the name: Google usually adds digits (mailwarden-480512). Then Create.",
+      "After Create the top bar may still show your previous project: the ID you noted is the new one.",
     ],
   };
 }
@@ -176,7 +177,10 @@ export function setupSteps(projectId?: string): SetupStep[] {
     {
       title: "Enable the Gmail API",
       url: consoleUrl("/apis/library/gmail.googleapis.com", projectId),
-      todo: ["Click Enable."],
+      todo: [
+        "Click Enable. It already reads API enabled? Then the link opened an existing project.",
+        "Reusing that one works; for the new one, press Ctrl-C and run --auth again with its ID.",
+      ],
     },
     {
       title: "Register the app (the consent screen)",
@@ -184,6 +188,7 @@ export function setupSteps(projectId?: string): SetupStep[] {
       todo: [
         "If it says Get started: app name (e.g. mailwarden), your address as support email,",
         "audience External, your address as contact → Create.",
+        "If it already shows an app name, this project has one: nothing to do here.",
       ],
     },
     {
@@ -192,6 +197,7 @@ export function setupSteps(projectId?: string): SetupStep[] {
       todo: [
         "Click Publish app and confirm; the status must read In production.",
         "In Testing, Google ends the authorization after 7 days.",
+        "If the user type reads Personal, the project was made in Google's personal mode: nothing to do here.",
       ],
     },
     {
