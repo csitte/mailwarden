@@ -64,7 +64,7 @@ describe("chooseTiers", () => {
 });
 
 describe("guideToCredentials, classic project", () => {
-  it("finds the newest download, checks it and copies it after a yes", async () => {
+  it("finds the newest download, checks it and installs it after a yes", async () => {
     const name = "client_secret_123456-abc.apps.googleusercontent.com.json";
     const p = scripted(["2", "mailwarden-123456", "", ""]);
     const { d, installed } = deps(p, { [DL(name)]: CLIENT }, [

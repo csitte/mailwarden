@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The guide's question names what happens on a yes.** It said the client file "is copied"; since
+  0.38.0 the guide saves the content it checked, and the question, README and setup guide now say so.
+
+
 ## [0.38.0] - 2026-12-19
 
 ### Changed

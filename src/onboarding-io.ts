@@ -231,7 +231,7 @@ async function fetchClientFile(credPath: string, d: GuideDeps): Promise<string |
       p.say(cred.message);
       continue;
     }
-    const yes = await p.ask(`Use ${file} (client ${clientIdHint(cred.client_id)})? It is copied to ${credPath}. [Y/n] `);
+    const yes = await p.ask(`Use ${file} (client ${clientIdHint(cred.client_id)})? Its checked content is saved as ${credPath}. [Y/n] `);
     if (yes === null) return null;
     if (/^\s*n/i.test(yes)) continue;
     try {

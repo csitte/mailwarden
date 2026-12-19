@@ -19,7 +19,7 @@ no billing.
 **The short way:** run `npx -y mailwarden --auth` in a terminal. Without a `credentials.json` it
 walks you through Google Cloud, with a direct link to each console page: by default through
 [personal mode](#personal-mode-or-a-classic-project) (two pages), on request through steps 1 to 4
-below. It finds the file your browser downloaded and copies it into place; then it goes on with
+below. It finds the file your browser downloaded, checks it and saves that checked content into place; then it goes on with
 step 5. This page is the same path with the reasons, for when something on the way looks different.
 
 Want to see what it does before any of this? `npx -y mailwarden --demo` runs the server against

@@ -770,7 +770,7 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
    uses Google's personal mode: two console pages, each linked directly, and no publishing step or
    7-day expiry to get wrong; a classic project (five pages) is the other choice, for several Google
    accounts on one client. It then finds the `client_secret_….json` your browser downloaded and
-   copies it into place. Next it asks which tools to allow (read only,
+   saves the content it checked into place. Next it asks which tools to allow (read only,
    the default set, or the default set with drafts) and asks Google for just that access.
 3. **Connect:**
    ```bash
