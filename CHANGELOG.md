@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The guided first run takes Google's personal mode by default.** `--auth` on a terminal without
+  a `credentials.json` now asks which way: personal mode (the default) or a classic project. Personal
+  mode makes the project and a Desktop client in one step on one console page, with no consent
+  screen to configure, no publishing status, no 7-day token expiry and no unverified-app warning;
+  the guide then installs the downloaded file and links the Gmail API page on the project named in
+  that file, since personal mode leaves the API off. Tried on 10 December 2026 and still refreshing
+  nine days later. A personal-mode client authorizes only the account that created it, so the
+  classic project (five pages, as before) remains the choice for several accounts on one client.
+  `docs/SETUP.md` and the README describe both.
+
 ## [0.37.0] - 2026-12-12
 
 ### Added

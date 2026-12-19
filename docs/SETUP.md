@@ -17,15 +17,57 @@ everyone doing it the first time, and for the two traps that cost real hours
 no billing.
 
 **The short way:** run `npx -y mailwarden --auth` in a terminal. Without a `credentials.json` it
-walks you through steps 1 to 4 below, with a direct link to each console page, finds the file your
-browser downloaded and copies it into place; then it goes on with step 5. This page is the same
-path with the reasons, for when something on the way looks different.
+walks you through Google Cloud, with a direct link to each console page: by default through
+[personal mode](#personal-mode-or-a-classic-project) (two pages), on request through steps 1 to 4
+below. It finds the file your browser downloaded and copies it into place; then it goes on with
+step 5. This page is the same path with the reasons, for when something on the way looks different.
 
 Want to see what it does before any of this? `npx -y mailwarden --demo` runs the server against
 an invented mailbox in memory, with no Google account and no setup — see
 [Try it without a Google account](../README.md#try-it-without-a-google-account).
 
 ---
+
+## Personal mode or a classic project?
+
+Google offers two ways to a client of your own, and `--auth` asks which one you want:
+
+- **Personal mode** (the default) makes the project and the client in one step, for the one Google
+  account that creates them. There is no consent screen to configure, no publishing status, no
+  7-day token expiry and no "unverified app" warning
+  ([Get started with the Google Auth Platform](https://support.google.com/cloud/answer/15544987)).
+  The price: **only that account can authorize the client.** Google refuses any other with
+  `client_user_mismatch`, and a personal-mode app cannot be changed into a shared one later.
+- **A classic project** (steps 1 to 4 below) takes five console pages and one setting that matters
+  a lot (Production, step 3). One client can then authorize several Google accounts
+  (`--auth --account`, see the README's "Multiple accounts").
+
+mailwarden was tried with personal mode on 10 December 2026: a Desktop client, the consent through
+the loopback address, the `gmail.messages.modify` scope of the default tools, `--check` green; and
+the token still refreshed nine days later. In a Google Workspace organization, Google notes that an
+administrator may still have to allow the restricted Gmail scopes.
+
+### Personal mode, step by step
+
+1. Sign in to <https://console.cloud.google.com/> with the Google account whose mailbox
+   mailwarden is for, and open <https://console.cloud.google.com/auth/overview/personal>.
+2. **Application type: Desktop app.** Tick **"Use this client for an AI-powered agent"** if the
+   page shows it ([why](#the-ai-powered-agent-checkbox)) → **Create**. Google creates a project
+   (named `personal-mode-app` unless you change it) and the client together.
+3. **Download JSON** in the dialog that follows. Google shows the client secret **only in this
+   dialog**: once it is closed, the secret cannot be fetched again, and the way out is a new
+   client. If the browser asks where to save the file, choose your Downloads folder rather than a
+   folder that syncs to the cloud.
+4. **Enable the Gmail API** on that project: personal mode leaves it off. Open
+   <https://console.cloud.google.com/apis/library/gmail.googleapis.com>, check that the top bar
+   shows the new project (`--auth` opens this link on the project named in the downloaded file)
+   → **Enable**.
+5. Put the file in place as in [step 4.5](#4-create-the-oauth-client-and-download-credentialsjson)
+   (`--auth` does this for you), then continue with [step 5](#5-authorize-once).
+
+## The classic project
+
+Steps 1 to 4. Skip them if you took personal mode above.
 
 ## 1. Create a Google Cloud project
 
@@ -233,6 +275,8 @@ account. **Run this first whenever something doesn't work** — it usually names
 
 ### The "unverified app" warning is normal
 
+(Not with [personal mode](#personal-mode-or-a-classic-project), which shows no such screen.)
+
 Because mailwarden asks for restricted Gmail scopes and your app hasn't gone through Google's
 (paid, CASA-audit) verification, Google shows a **"Google hasn't verified this app"**
 interstitial. For a self-created, self-used app this is expected and safe — *you* are the
@@ -422,7 +466,8 @@ server are looking at **different files** — check both of these agree:
 ### Help, it worked for a week, then died with `invalid_grant`
 
 Your consent screen is (or was) in **Testing** status — the 7-day refresh-token expiry
-from step 3. Fix it for good:
+from step 3. (A client made in personal mode has no Testing status and is not subject to this
+expiry; there, `invalid_grant` means a revoked token, see the end of this section.) Fix it for good:
 
 1. Publish the app to **Production** (step 3.6).
 2. Re-authorize once: `npx -y mailwarden --auth` (the consent flow always runs and always

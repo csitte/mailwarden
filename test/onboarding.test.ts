@@ -10,7 +10,11 @@ import {
   isProjectId,
   parsePastedPath,
   parseTierAnswer,
+  parseWayAnswer,
+  personalApiStep,
+  personalStep,
   pickDownloadedClient,
+  projectIdOf,
   readToolsArg,
   renderSteps,
   serverConfigHint,
@@ -18,6 +22,7 @@ import {
   setupSteps,
   tierMenu,
   tiersConfigured,
+  wayMenu,
   toolsValue,
   TIER_CHOICES,
 } from "../src/onboarding.js";
@@ -150,6 +155,46 @@ describe("the Google Cloud steps", () => {
     expect(text).toMatch(/already reads API enabled\? Then the link opened an existing project/);
     expect(text).toMatch(/already shows an app name/);
     expect(text).toMatch(/user type reads Personal/);
+  });
+});
+
+describe("personal mode", () => {
+  it("is the default way, and 2 is the classic project", () => {
+    expect(parseWayAnswer("")).toBe("personal");
+    expect(parseWayAnswer(" 1 ")).toBe("personal");
+    expect(parseWayAnswer("2")).toBe("classic");
+    for (const a of ["3", "yes", "12"]) expect(parseWayAnswer(a)).toBeNull();
+  });
+
+  it("names the price of personal mode in the menu: one account only", () => {
+    const menu = wayMenu();
+    expect(menu).toMatch(/1  personal mode  \(default\)/);
+    expect(menu).toMatch(/for the Google account that creates it and no other/);
+    expect(menu).toMatch(/several Google accounts \(--account\)/);
+  });
+
+  it("has no publishing step, and says the secret shows once", () => {
+    const text = renderSteps([personalStep(), personalApiStep("mw-123456")], 1);
+    expect(text).toMatch(/^1\. Create the app in Google's personal mode/);
+    expect(text).toContain("https://console.cloud.google.com/auth/overview/personal\n");
+    expect(text).toContain("Desktop app");
+    expect(text).toContain("Download JSON");
+    expect(text).toContain("only then");
+    expect(text).toMatch(/2\. Enable the Gmail API/);
+    expect(text).toContain("gmail.googleapis.com?project=mw-123456");
+    expect(text).not.toContain("Publish");
+  });
+
+  it("reads the project id from a client file, and only one Google allows", () => {
+    const file = (o: object) => JSON.stringify(o);
+    expect(projectIdOf(file({ installed: { project_id: "spatial-garage-517321-n4" } }))).toBe("spatial-garage-517321-n4");
+    expect(projectIdOf(file({ web: { project_id: "mailwarden-123456" } }))).toBe("mailwarden-123456");
+    expect(projectIdOf(file({ installed: {} }))).toBeUndefined();
+    // Goes into a URL: anything Google would not issue stays out.
+    expect(projectIdOf(file({ installed: { project_id: "x&evil=1" } }))).toBeUndefined();
+    expect(projectIdOf(file({ installed: { project_id: 42 } }))).toBeUndefined();
+    expect(projectIdOf("not json")).toBeUndefined();
+    expect(projectIdOf("null")).toBeUndefined();
   });
 });
 

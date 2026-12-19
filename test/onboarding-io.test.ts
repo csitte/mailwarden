@@ -63,10 +63,10 @@ describe("chooseTiers", () => {
   });
 });
 
-describe("guideToCredentials", () => {
+describe("guideToCredentials, classic project", () => {
   it("finds the newest download, checks it and copies it after a yes", async () => {
     const name = "client_secret_123456-abc.apps.googleusercontent.com.json";
-    const p = scripted(["mailwarden-123456", "", ""]);
+    const p = scripted(["2", "mailwarden-123456", "", ""]);
     const { d, installed } = deps(p, { [DL(name)]: CLIENT }, [
       { name: "client_secret_old.json", mtimeMs: 1 },
       { name, mtimeMs: 2 },
@@ -77,11 +77,11 @@ describe("guideToCredentials", () => {
     // The project id scopes the links of every later step.
     expect(said).toContain("https://console.cloud.google.com/auth/clients?project=mailwarden-123456");
     expect(said).toContain("--demo");
-    expect(p.asked[2]).toContain("client 123456-…");
+    expect(p.asked[3]).toContain("client 123456-…");
   });
 
   it("re-asks for a malformed project id, then goes on without one", async () => {
-    const p = scripted(["My Project", "", null]);
+    const p = scripted(["2", "My Project", "", null]);
     const { d } = deps(p, {});
     expect(await guideToCredentials(CRED, d)).toBe(false);
     const said = p.out.join("\n");
@@ -91,7 +91,7 @@ describe("guideToCredentials", () => {
 
   it("says where it looked when nothing is there, and takes a pasted path", async () => {
     const pasted = path.resolve("/tmp/client.json");
-    const p = scripted(["", "", `"${pasted}"`, "y"]);
+    const p = scripted(["2", "", "", `"${pasted}"`, "y"]);
     const { d, installed } = deps(p, { [pasted]: CLIENT });
     expect(await guideToCredentials(CRED, d)).toBe(true);
     expect(p.out.join("\n")).toMatch(/No client_secret_….json in .*Downloads yet/);
@@ -100,7 +100,7 @@ describe("guideToCredentials", () => {
 
   it("refuses a file that is not a desktop client, with the reason, and asks again", async () => {
     const web = path.resolve("/tmp/web.json");
-    const p = scripted(["", web, null]);
+    const p = scripted(["2", "", web, null]);
     const { d, installed } = deps(p, {
       [web]: JSON.stringify({ web: { client_id: "x", client_secret: "y", redirect_uris: ["https://example.com/cb"] } }),
     });
@@ -111,14 +111,14 @@ describe("guideToCredentials", () => {
 
   it("copies nothing on a no", async () => {
     const name = "client_secret_x.json";
-    const p = scripted(["", "", "n", null]);
+    const p = scripted(["2", "", "", "n", null]);
     const { d, installed } = deps(p, { [DL(name)]: CLIENT }, [{ name, mtimeMs: 1 }]);
     expect(await guideToCredentials(CRED, d)).toBe(false);
     expect(installed).toEqual([]);
   });
 
   it("reports an unreadable path and an unreadable downloads folder", async () => {
-    const p = scripted(["", "/nowhere.json", "", null]);
+    const p = scripted(["2", "", "/nowhere.json", "", null]);
     const { d } = deps(p, {});
     d.listDir = async () => {
       throw Object.assign(new Error("x"), { code: "EACCES" });
@@ -131,13 +131,82 @@ describe("guideToCredentials", () => {
 
   it("leaves a credentials.json that appeared meanwhile, and goes on with it", async () => {
     const name = "client_secret_x.json";
-    const p = scripted(["", "", "y"]);
+    const p = scripted(["2", "", "", "y"]);
     const { d } = deps(p, { [DL(name)]: CLIENT }, [{ name, mtimeMs: 1 }]);
     d.install = async () => {
       throw Object.assign(new Error("x"), { code: "EEXIST" });
     };
     expect(await guideToCredentials(CRED, d)).toBe(true);
     expect(p.out.join("\n")).toMatch(/appeared meanwhile/);
+  });
+});
+
+describe("guideToCredentials, personal mode", () => {
+  const PERSONAL = JSON.stringify({
+    installed: {
+      client_id: "177167-xyz.apps.googleusercontent.com",
+      project_id: "spatial-garage-517321-n4",
+      client_secret: "s",
+      redirect_uris: ["http://localhost"],
+    },
+  });
+  const name = "client_secret_177167-xyz.apps.googleusercontent.com.json";
+
+  it("is the default: one page, the file, then the Gmail API on the file's project", async () => {
+    const p = scripted(["", "", "", ""]);
+    const { d, installed } = deps(p, { [DL(name)]: PERSONAL }, [{ name, mtimeMs: 1 }]);
+    expect(await guideToCredentials(CRED, d)).toBe(true);
+    expect(installed).toEqual([[DL(name), CRED]]);
+    const said = p.out.join("\n");
+    expect(said).toContain("https://console.cloud.google.com/auth/overview/personal");
+    expect(said).toContain("only that account can authorize it");
+    expect(said).toContain("Google shows the client secret only then");
+    // The project personal mode made is only known from the file; the API link must open on it.
+    expect(said).toContain("https://console.cloud.google.com/apis/library/gmail.googleapis.com?project=spatial-garage-517321-n4");
+    expect(said).not.toContain("Publish app");
+    expect(said).not.toContain("projectcreate");
+    expect(p.asked.at(-1)).toMatch(/Gmail API is enabled/);
+  });
+
+  it("opens the API page unscoped, with a look at the top bar, when the file names no project", async () => {
+    const p = scripted(["1", "", "", ""]);
+    const { d } = deps(p, { [DL(name)]: CLIENT }, [{ name, mtimeMs: 1 }]);
+    expect(await guideToCredentials(CRED, d)).toBe(true);
+    const said = p.out.join("\n");
+    expect(said).toContain("https://console.cloud.google.com/apis/library/gmail.googleapis.com\n");
+    expect(said).toMatch(/check that the top bar shows the project/);
+  });
+
+  it("counts the saved file as done when the input ends at the API step", async () => {
+    const p = scripted(["", "", ""]);
+    const { d, installed } = deps(p, { [DL(name)]: PERSONAL }, [{ name, mtimeMs: 1 }]);
+    expect(await guideToCredentials(CRED, d)).toBe(true);
+    expect(installed).toHaveLength(1);
+  });
+
+  it("takes the project from a credentials.json that appeared meanwhile", async () => {
+    const p = scripted(["", "", "", ""]);
+    const { d } = deps(p, { [DL(name)]: CLIENT, [CRED]: PERSONAL }, [{ name, mtimeMs: 1 }]);
+    d.install = async () => {
+      throw Object.assign(new Error("x"), { code: "EEXIST" });
+    };
+    expect(await guideToCredentials(CRED, d)).toBe(true);
+    expect(p.out.join("\n")).toContain("?project=spatial-garage-517321-n4");
+  });
+
+  it("asks again for an unknown way, and stops cleanly when the input ends", async () => {
+    const p = scripted(["3", null]);
+    const { d, installed } = deps(p, {});
+    expect(await guideToCredentials(CRED, d)).toBe(false);
+    expect(p.out.join("\n")).toMatch(/Type 1 or 2/);
+    expect(installed).toEqual([]);
+  });
+
+  it("returns false when the input ends before a file is saved", async () => {
+    const p = scripted(["", null]);
+    const { d, installed } = deps(p, {});
+    expect(await guideToCredentials(CRED, d)).toBe(false);
+    expect(installed).toEqual([]);
   });
 });
 

@@ -162,9 +162,13 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
    screen showed no unverified-app warning and listed `gmail.messages.modify` like any other scope;
    loopback with PKCE, `--auth` and `--check` worked unchanged. `scripts/probe-scopes.mjs` gave the
    same answers as with a normal client: the `manage` scopes are refused `messages.send` and
-   `drafts.send` with 403, `gmail.modify` reaches both. Not yet shown: that the refresh token
-   outlives seven days (Google sent no `refresh_token_expires_in`, which is not proof). The guide
-   keeps the tried path until that is shown and a switch is decided.
+   `drafts.send` with 403, `gmail.modify` reaches both. On 19 December 2026, nine days on, `--check`
+   on that token was still green, a live call included, which a one-hour access token can only pass
+   by refreshing. Built on that, unreleased: the guide takes personal mode by default (its page,
+   the downloaded file, then the Gmail API on the project the file names) and keeps the classic
+   project as the second choice, because a personal-mode client authorizes only the account that
+   created it (`client_user_mismatch` for any other), so several accounts on one client need the
+   classic one.
 
 Shipped: MCP SDK v2 / spec 2026-07-28 (step 1 in 0.32.0, step 2 in 0.35.0, see
 [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)).

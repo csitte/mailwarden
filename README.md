@@ -766,9 +766,11 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
    ```bash
    npx -y mailwarden --auth
    ```
-   Without an OAuth client yet, this walks you through Google Cloud: five console pages, each
-   linked directly, about five minutes, nothing to pay. It then finds the `client_secret_….json`
-   your browser downloaded and copies it into place. Next it asks which tools to allow (read only,
+   Without an OAuth client yet, this walks you through Google Cloud, nothing to pay. By default it
+   uses Google's personal mode: two console pages, each linked directly, and no publishing step or
+   7-day expiry to get wrong; a classic project (five pages) is the other choice, for several Google
+   accounts on one client. It then finds the `client_secret_….json` your browser downloaded and
+   copies it into place. Next it asks which tools to allow (read only,
    the default set, or the default set with drafts) and asks Google for just that access.
 3. **Connect:**
    ```bash
@@ -812,7 +814,7 @@ matches words.
 
 First time setting up a Google OAuth app? Follow the **[step-by-step setup guide](https://github.com/csitte/mailwarden/blob/main/docs/SETUP.md)** — it walks through the Google Cloud Console with exact click paths, explains the "unverified app" screen, and covers the trap that makes tokens die after 7 days. The short version:
 
-1. **Google Cloud:** create a project → enable the **Gmail API** → configure the OAuth consent screen and **publish it to Production** (in *Testing* status, Google expires refresh tokens after 7 days) → create an **OAuth client ID** of type *Desktop app* → download it as `credentials.json`.
+1. **Google Cloud:** create the app in Google's **personal mode** (`console.cloud.google.com/auth/overview/personal`, client type *Desktop app*; it makes the project and the client in one step, for your account alone) → download it as `credentials.json` → enable the **Gmail API** on that project. Or the classic way, which one client can use for several Google accounts: create a project → enable the **Gmail API** → configure the OAuth consent screen and **publish it to Production** (in *Testing* status, Google expires refresh tokens after 7 days) → create an **OAuth client ID** of type *Desktop app* → download it as `credentials.json`.
 2. Put `credentials.json` in `~/.mailwarden/` (or set `MAILWARDEN_CREDENTIALS=/path/to/credentials.json`).
 3. Authorize once — opens a browser, stores a refresh token in `~/.mailwarden/token.json`:
    ```bash
@@ -966,8 +968,11 @@ Then in claude.ai: Settings → Connectors → *Add custom connector* → your `
 
 ## Multiple accounts
 
-One OAuth app (one `credentials.json`) can authorize several Gmail accounts. Each account keeps its
-own refresh token in a separate file, selected by `MAILWARDEN_ACCOUNT`:
+One OAuth app (one `credentials.json`) can authorize several Gmail accounts, if it is a classic
+project: a client made in Google's personal mode authorizes only the account that created it, and
+Google refuses any other with `client_user_mismatch`. With such a client, give each further account
+its own client file through `MAILWARDEN_CREDENTIALS`, for `--auth` and in the server's entry alike.
+Each account keeps its own refresh token in a separate file, selected by `MAILWARDEN_ACCOUNT`:
 
 ```bash
 mailwarden --auth --account work        # stores token.work.json

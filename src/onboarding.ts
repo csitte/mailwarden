@@ -1,6 +1,7 @@
 /**
  * The first run, made shorter (ROADMAP Next 9): which tiers a consent covers, the Google Cloud
- * steps with links straight to the console page each one happens on, and finding the client file
+ * steps with links straight to the console page each one happens on (Google's personal mode by
+ * default, the classic project on request), and finding the client file
  * the browser just downloaded. Pure: the prompts, the file system and the clock are the caller's
  * (src/onboarding-io.ts), so every decision here is tested without a terminal.
  *
@@ -209,6 +210,83 @@ export function setupSteps(projectId?: string): SetupStep[] {
       ],
     },
   ];
+}
+
+/**
+ * The two ways to a client. Personal mode (Google Auth Platform, `/auth/overview/personal`) makes
+ * the project and the client in one step, for the one account that creates them: no publishing
+ * status, no 7-day expiry, no unverified-app screen. Measured with this project's flow on
+ * 10 December 2026 (Desktop client, loopback with PKCE, `gmail.messages.modify`) and still
+ * refreshing on 19 December 2026, nine days on. Its price: only the creating account can authorize
+ * it ("client_user_mismatch" for any other, Google's help 15544987), so several accounts on one
+ * `credentials.json` (`--account`) need the classic project.
+ */
+export type SetupWay = "personal" | "classic";
+
+export function wayMenu(): string {
+  return (
+    "Two ways to get one:\n" +
+    "  1  personal mode  (default)\n" +
+    "     two console pages. The client works for the Google account that creates it and no other;\n" +
+    "     no publishing step, no 7-day expiry, no unverified-app warning\n" +
+    "  2  classic project\n" +
+    "     five console pages. One client can then authorize several Google accounts (--account)"
+  );
+}
+
+/** The way an answer to the menu means: empty or 1 is personal mode, 2 the classic project; null asks again. */
+export function parseWayAnswer(answer: string): SetupWay | null {
+  const a = answer.trim().toLowerCase();
+  if (a === "" || a === "1" || a === "personal") return "personal";
+  if (a === "2" || a === "classic") return "classic";
+  return null;
+}
+
+/** Personal mode's one page: project and client together, and the secret shown once. */
+export function personalStep(): SetupStep {
+  return {
+    title: "Create the app in Google's personal mode (free, no billing account needed)",
+    url: `${CONSOLE}/auth/overview/personal`,
+    todo: [
+      "Sign in with the Google account whose mail mailwarden is for: only that account can authorize it.",
+      "Application type Desktop app; tick \"Use this client for an AI-powered agent\" if shown → Create.",
+      "Click Download JSON in the dialog that follows: Google shows the client secret only then.",
+      "If the browser asks where to save it, choose Downloads, not a folder that syncs to the cloud.",
+    ],
+  };
+}
+
+/**
+ * The Gmail API step after personal mode, which does not enable it. The project id comes from the
+ * downloaded file, so the link opens on the project personal mode just made, not on whichever one
+ * the console last showed.
+ */
+export function personalApiStep(projectId?: string): SetupStep {
+  return {
+    title: "Enable the Gmail API (personal mode leaves it off)",
+    url: consoleUrl("/apis/library/gmail.googleapis.com", projectId),
+    todo: projectId
+      ? [`Click Enable. It opens on project ${projectId}, the one the file belongs to.`]
+      : [
+          "Click Enable. The file named no project: check that the top bar shows the project",
+          "personal mode just made (personal-mode-app, unless you named it).",
+        ],
+  };
+}
+
+/**
+ * The project a client file belongs to (`project_id`, which Google writes into every client JSON),
+ * when it is one Google allows; undefined otherwise. Only scopes a link: a wrong or missing one
+ * costs a look at the console's top bar, nothing more.
+ */
+export function projectIdOf(raw: string): string | undefined {
+  try {
+    const o = JSON.parse(raw) as { installed?: { project_id?: unknown }; web?: { project_id?: unknown } };
+    const id = (o?.installed ?? o?.web)?.project_id;
+    return typeof id === "string" && isProjectId(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Steps rendered for the terminal, numbered from `first`. */
