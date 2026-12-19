@@ -85,8 +85,12 @@ export interface GuideDeps {
   cwd: string;
   listDir(dir: string): Promise<DownloadEntry[]>;
   readFile(file: string): Promise<string>;
-  /** Copy the client file into place; never over an existing one. */
-  install(from: string, to: string): Promise<void>;
+  /**
+   * Write the checked client file into place; never over an existing one. It takes the content that
+   * was checked and shown, not the source path: a download replaced between the check and the yes
+   * would otherwise be installed unchecked (Grok MW01, 0.38.0 review).
+   */
+  install(content: string, to: string): Promise<void>;
 }
 
 export function defaultGuideDeps(prompter: Prompter): GuideDeps {
@@ -110,10 +114,19 @@ export function defaultGuideDeps(prompter: Prompter): GuideDeps {
       return out;
     },
     readFile: (file) => fs.readFile(file, "utf8"),
-    async install(from, to) {
+    async install(content, to) {
       await fs.mkdir(path.dirname(to), { recursive: true });
-      // COPYFILE_EXCL: a credentials.json that appeared meanwhile is someone's, not ours to replace.
-      await fs.copyFile(from, to, fsConstants.COPYFILE_EXCL);
+      // "wx": a credentials.json that appeared meanwhile is someone's, not ours to replace.
+      const fh = await fs.open(to, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+      try {
+        await fh.writeFile(content, "utf8");
+      } catch (err) {
+        // The file is ours (O_EXCL made it): take the partial one away rather than leave it for --auth.
+        await fh.close().catch(() => undefined);
+        await fs.unlink(to).catch(() => undefined);
+        throw err;
+      }
+      await fh.close();
       await fs.chmod(to, 0o600).catch(() => undefined); // no-op on Windows, where ACLs apply
     },
   };
@@ -222,7 +235,7 @@ async function fetchClientFile(credPath: string, d: GuideDeps): Promise<string |
     if (yes === null) return null;
     if (/^\s*n/i.test(yes)) continue;
     try {
-      await d.install(file, credPath);
+      await d.install(raw, credPath);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "EEXIST") {

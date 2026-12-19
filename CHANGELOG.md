@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nine days later. A personal-mode client authorizes only the account that created it, so the
   classic project (five pages, as before) remains the choice for several accounts on one client.
   `docs/SETUP.md` and the README describe both.
+- **The guide installs the client file it checked.** It used to check and show the downloaded file,
+  then copy it from its path after the yes; a download replaced in between would have gone into
+  place unchecked. It now writes the checked content itself, still never over an existing
+  `credentials.json`, and removes a partly written one if the write fails.
 
 ## [0.37.0] - 2026-12-12
 

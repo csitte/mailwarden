@@ -40,8 +40,8 @@ function deps(p: Prompter, files: Record<string, string>, downloads: { name: str
       if (f in files) return files[f];
       throw Object.assign(new Error("nope"), { code: "ENOENT" });
     },
-    install: async (from, to) => {
-      installed.push([from, to]);
+    install: async (content, to) => {
+      installed.push([content, to]);
     },
   };
   return { d, installed };
@@ -72,7 +72,7 @@ describe("guideToCredentials, classic project", () => {
       { name, mtimeMs: 2 },
     ]);
     expect(await guideToCredentials(CRED, d)).toBe(true);
-    expect(installed).toEqual([[DL(name), CRED]]);
+    expect(installed).toEqual([[CLIENT, CRED]]);
     const said = p.out.join("\n");
     // The project id scopes the links of every later step.
     expect(said).toContain("https://console.cloud.google.com/auth/clients?project=mailwarden-123456");
@@ -95,7 +95,7 @@ describe("guideToCredentials, classic project", () => {
     const { d, installed } = deps(p, { [pasted]: CLIENT });
     expect(await guideToCredentials(CRED, d)).toBe(true);
     expect(p.out.join("\n")).toMatch(/No client_secret_….json in .*Downloads yet/);
-    expect(installed).toEqual([[pasted, CRED]]);
+    expect(installed).toEqual([[CLIENT, CRED]]);
   });
 
   it("refuses a file that is not a desktop client, with the reason, and asks again", async () => {
@@ -129,6 +129,18 @@ describe("guideToCredentials, classic project", () => {
     expect(said).toMatch(/Cannot read .*Downloads \(EACCES\)/);
   });
 
+  // Grok MW01 (0.38.0 review): a download replaced between the check and the yes must not be
+  // installed unchecked. What goes into place is the content that was checked and shown.
+  it("installs the content it checked, not whatever the file holds by the time of the yes", async () => {
+    const name = "client_secret_x.json";
+    const p = scripted(["2", "", "", ""]);
+    const { d, installed } = deps(p, {}, [{ name, mtimeMs: 1 }]);
+    let reads = 0;
+    d.readFile = async () => (reads++ === 0 ? CLIENT : "replaced, unchecked");
+    expect(await guideToCredentials(CRED, d)).toBe(true);
+    expect(installed).toEqual([[CLIENT, CRED]]);
+  });
+
   it("leaves a credentials.json that appeared meanwhile, and goes on with it", async () => {
     const name = "client_secret_x.json";
     const p = scripted(["2", "", "", "y"]);
@@ -156,7 +168,7 @@ describe("guideToCredentials, personal mode", () => {
     const p = scripted(["", "", "", ""]);
     const { d, installed } = deps(p, { [DL(name)]: PERSONAL }, [{ name, mtimeMs: 1 }]);
     expect(await guideToCredentials(CRED, d)).toBe(true);
-    expect(installed).toEqual([[DL(name), CRED]]);
+    expect(installed).toEqual([[PERSONAL, CRED]]);
     const said = p.out.join("\n");
     expect(said).toContain("https://console.cloud.google.com/auth/overview/personal");
     expect(said).toContain("only that account can authorize it");
@@ -220,10 +232,10 @@ describe("the real file system", () => {
       expect((await d.listDir(dir)).map((e) => e.name)).toEqual(["client_secret_a.json"]);
       const to = path.join(dir, "cfg", "credentials.json");
       expect(await credentialsAbsent(to)).toBe(true);
-      await d.install(path.join(dir, "client_secret_a.json"), to);
+      await d.install(CLIENT, to);
       expect(await fs.readFile(to, "utf8")).toBe(CLIENT);
       expect(await credentialsAbsent(to)).toBe(false);
-      await expect(d.install(path.join(dir, "other.json"), to)).rejects.toMatchObject({ code: "EEXIST" });
+      await expect(d.install("{}", to)).rejects.toMatchObject({ code: "EEXIST" });
       expect(await fs.readFile(to, "utf8")).toBe(CLIENT);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });

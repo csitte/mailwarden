@@ -38,6 +38,9 @@ Google offers two ways to a client of your own, and `--auth` asks which one you 
   ([Get started with the Google Auth Platform](https://support.google.com/cloud/answer/15544987)).
   The price: **only that account can authorize the client.** Google refuses any other with
   `client_user_mismatch`, and a personal-mode app cannot be changed into a shared one later.
+  `--auth --account work` with such a client and another Google account ends at that error, and no
+  token is stored; give that account a client of its own, made while signed in as it, and point
+  `MAILWARDEN_CREDENTIALS` at its file, for `--auth` and in that account's server entry alike.
 - **A classic project** (steps 1 to 4 below) takes five console pages and one setting that matters
   a lot (Production, step 3). One client can then authorize several Google accounts
   (`--auth --account`, see the README's "Multiple accounts").
