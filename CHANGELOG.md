@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **The plugin's setup skill knows the guided setup.** It still sent the user through the classic
+  console steps and called the Production consent screen the thing to get right; since 0.38.0
+  `--auth` leads the setup itself, in Google's personal mode by default. The skill now lets the
+  guide lead, explains both ways and says what a personal-mode client means for a second account.
 - **The guide's question names what happens on a yes.** It said the client file "is copied"; since
   0.38.0 the guide saves the content it checked, and the question, README and setup guide now say so.
 
