@@ -1,0 +1,143 @@
+/**
+ * A scripted IMAP server for tests: a Duplex the client writes commands to and reads answers
+ * from, no socket. It holds folders with messages and answers the commands mailwarden sends,
+ * and records every command, so a test can say what was (and was not) sent.
+ */
+import { Duplex } from "node:stream";
+import type { Connector } from "../src/imap/client.js";
+
+export interface FakeMessage {
+  uid: number;
+  flags: string[];
+  internalDate: string; // "14-Nov-2026 08:00:38 +0000"
+  raw: string; // the whole message, CRLF line ends
+  structure?: string; // BODYSTRUCTURE as the server would print it
+}
+
+export interface FakeFolder {
+  name: string; // wire name
+  attrs: string[];
+  messages: FakeMessage[];
+}
+
+export interface FakeServerOptions {
+  folders: FakeFolder[];
+  password?: string;
+  capabilities?: string;
+  /** Answers `UID SEARCH` in a folder; default: substring of the raw message, case-insensitive. */
+  search?: (folder: FakeFolder, words: string[]) => number[];
+}
+
+export function fakeImap(opts: FakeServerOptions): { connector: Connector; commands: string[]; connections: () => number } {
+  const commands: string[] = [];
+  let connections = 0;
+  const caps = opts.capabilities ?? "IMAP4rev1 SASL-IR AUTH=PLAIN LITERAL- SPECIAL-USE MOVE UIDPLUS";
+  const connector: Connector = () => {
+    connections++;
+    let selected: FakeFolder | undefined;
+    let pending = "";
+    const duplex: Duplex = new Duplex({
+      read() {},
+      write(chunk: Buffer, _enc, cb) {
+        pending += chunk.toString("utf8");
+        let eol: number;
+        while ((eol = pending.indexOf("\r\n")) >= 0) {
+          let line = pending.slice(0, eol);
+          pending = pending.slice(eol + 2);
+          // A non-synchronizing literal: its bytes follow the line and the command goes on after.
+          const lit = /\{(\d+)\+\}$/.exec(line);
+          if (lit) {
+            const n = Number(lit[1]);
+            line = line.slice(0, -lit[0].length) + JSON.stringify(pending.slice(0, n));
+            const rest = pending.slice(n);
+            const eol2 = rest.indexOf("\r\n");
+            line += rest.slice(0, eol2);
+            pending = rest.slice(eol2 + 2);
+          }
+          handle(line);
+        }
+        cb();
+      },
+    });
+    const send = (s: string) => duplex.push(Buffer.from(s, "utf8"));
+    const handle = (line: string) => {
+      const sp = line.indexOf(" ");
+      const tag = line.slice(0, sp);
+      const cmd = line.slice(sp + 1);
+      commands.push(cmd);
+      const ok = (extra = "") => send(`${tag} OK ${extra}done\r\n`);
+      if (cmd === "CAPABILITY") {
+        send(`* CAPABILITY ${caps}\r\n`);
+        return ok();
+      }
+      if (cmd.startsWith("AUTHENTICATE PLAIN ")) {
+        const [, , pw] = Buffer.from(cmd.slice(19), "base64").toString("utf8").split("\0");
+        return pw === (opts.password ?? "pw") ? ok() : send(`${tag} NO authentication failed\r\n`);
+      }
+      if (cmd === "LOGOUT") {
+        send("* BYE bye\r\n");
+        ok();
+        return duplex.push(null);
+      }
+      if (cmd.startsWith("LIST ")) {
+        for (const f of opts.folders) send(`* LIST (${f.attrs.join(" ")}) "/" ${/[ "]/.test(f.name) ? JSON.stringify(f.name) : f.name}\r\n`);
+        return ok();
+      }
+      if (cmd.startsWith("EXAMINE ")) {
+        const name = JSON.parse(cmd.slice(8));
+        selected = opts.folders.find((f) => f.name === name);
+        if (!selected) return send(`${tag} NO no such folder\r\n`);
+        send(`* ${selected.messages.length} EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n`);
+        return send(`${tag} OK [READ-ONLY] EXAMINE done\r\n`);
+      }
+      if (cmd.startsWith("UID SEARCH ")) {
+        const words = [...cmd.matchAll(/TEXT "((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+        const uids = opts.search
+          ? opts.search(selected!, words)
+          : selected!.messages.filter((m) => words.every((w) => m.raw.toLowerCase().includes(w.toLowerCase()))).map((m) => m.uid);
+        send(`* SEARCH${uids.map((u) => ` ${u}`).join("")}\r\n`);
+        return ok();
+      }
+      if (cmd.startsWith("UID FETCH ")) {
+        const m = /^UID FETCH (\S+) \((.*)\)$/.exec(cmd)!;
+        const set = m[1];
+        const items = m[2];
+        const wanted = set === "1:*" ? selected!.messages : selected!.messages.filter((x) => set.split(",").map(Number).includes(x.uid));
+        selected!.messages.indexOf(wanted[0]);
+        for (const msg of wanted) {
+          const seq = selected!.messages.indexOf(msg) + 1;
+          const parts = [`UID ${msg.uid}`];
+          if (items.includes("FLAGS")) parts.push(`FLAGS (${msg.flags.join(" ")})`);
+          if (items.includes("INTERNALDATE")) parts.push(`INTERNALDATE "${msg.internalDate}"`);
+          if (items.includes("RFC822.SIZE")) parts.push(`RFC822.SIZE ${Buffer.byteLength(msg.raw)}`);
+          if (items.includes("BODYSTRUCTURE")) parts.push(`BODYSTRUCTURE ${msg.structure ?? '("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 1 1 NIL NIL NIL NIL)'}`);
+          let literal: Buffer | undefined;
+          let label = "";
+          if (items.includes("BODY.PEEK[HEADER]")) {
+            const head = msg.raw.slice(0, msg.raw.indexOf("\r\n\r\n") + 4);
+            literal = Buffer.from(head, "utf8");
+            label = "BODY[HEADER]";
+          } else if (items.includes("BODY.PEEK[]")) {
+            literal = Buffer.from(msg.raw, "utf8");
+            label = "BODY[]";
+          }
+          if (literal) {
+            send(`* ${seq} FETCH (${parts.join(" ")} ${label} {${literal.length}}\r\n`);
+            duplex.push(literal);
+            send(")\r\n");
+          } else send(`* ${seq} FETCH (${parts.join(" ")})\r\n`);
+        }
+        return ok();
+      }
+      send(`${tag} BAD unknown command\r\n`);
+    };
+    setImmediate(() => send("* OK [CAPABILITY " + caps + "] fake ready\r\n"));
+    return duplex;
+  };
+  return { connector, commands, connections: () => connections };
+}
+
+/** A message as text with CRLF line ends. */
+export function rawMessage(lines: string[]): string {
+  return lines.join("\r\n");
+}

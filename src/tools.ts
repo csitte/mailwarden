@@ -2,7 +2,7 @@ import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Gmail, classifyBatchModify, filterCriteriaToQuery, looksLikeLabelId, notAttemptedInTime, unverifiedPredicates } from "./gmail.js";
 import { hasFilterScope, readGrantedScopes, activeAccount, CONFIG_DIR } from "./auth.js";
-import { demoMode, gmailClient, unsubscribeDeps } from "./source.js";
+import { demoMode, gmailClient, imapMode, unsubscribeDeps } from "./source.js";
 import { snooze, unsnooze, listSnoozed, sweepSnoozed } from "./snooze.js";
 import { buildDigest, friendlyLabelName } from "./digest.js";
 import {
@@ -199,7 +199,7 @@ export function servedTiers(env: NodeJS.ProcessEnv = process.env): Set<ToolTier>
  */
 export async function explainScopeFailure(err: unknown): Promise<unknown> {
   // The demo holds no grant to explain, and must not open the real token to look for one.
-  if (demoMode()) return err;
+  if (demoMode() || imapMode()) return err;
   try {
     // Inside the try, not before it: `fail()` calls this on EVERY failure, so a throw here would
     // escape `guarded`'s catch and turn a reported tool error into an unhandled rejection. The
@@ -567,7 +567,7 @@ export function registerTools(server: McpServer): void {
   // Read at the start like the other switches, so a wrong value stops the server, not a call.
   const callBudgetMs = resolveCallBudgetMs(process.env);
   // The demo never writes to the disk; a journal there would record a mailbox that vanishes.
-  const journal = resolveJournal(process.env) && tiers.has("manage") && !demoMode();
+  const journal = resolveJournal(process.env) && tiers.has("manage") && !demoMode() && !imapMode();
   if (journal) {
     const file = journalPath(CONFIG_DIR, activeAccount());
     setJournalFile(file);
@@ -844,7 +844,7 @@ function registerReadTools(server: McpServer): void {
         ...(await (await client()).getProfile()),
         ...SERVER_IDENTITY,
         serverPath: SERVER_PATH,
-        account: demoMode() ? "(demo)" : (activeAccount() ?? "(default)"),
+        account: demoMode() ? "(demo)" : imapMode() ? `imap:${imapMode()}` : (activeAccount() ?? "(default)"),
         ...(demoMode() ? { demo: true as const } : {}),
       }),
   );

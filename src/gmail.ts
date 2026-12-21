@@ -1122,7 +1122,13 @@ export class Gmail {
       ? authOrApi
       : gmailApi({ version: "v1", auth: authOrApi });
     this.identity = authOrApi;
+    // An API that is not Gmail (an IMAP mailbox behind src/imap/mailbox.ts) says so: a link into
+    // Gmail's web interface would open some other mailbox, or none.
+    this.webLinks = (authOrApi as { mailwardenWebLinks?: boolean }).mailwardenWebLinks !== false;
   }
+
+  /** Whether `webLink` may be offered: only for a mailbox that Gmail's web interface shows. */
+  private readonly webLinks: boolean;
 
   /** What the mailbox address is cached under: the auth client, which outlives this wrapper. */
   private readonly identity: object;
@@ -1261,7 +1267,7 @@ export class Gmail {
         });
       }
     }
-    if (out.length) {
+    if (out.length && this.webLinks) {
       const address = await this.ownAddress();
       for (const t of out) {
         const webLink = gmailWebLink(t.threadId, address);
@@ -1464,7 +1470,7 @@ export class Gmail {
     // Selection happens here, after the fetch: Gmail hands over the whole thread whatever is
     // asked, so `lastN` changes the size of the answer, never the cost of the call.
     const { messages, omitted } = selectMessages(parsed, opts);
-    const webLink = gmailWebLink(threadId, await this.ownAddress());
+    const webLink = this.webLinks ? gmailWebLink(threadId, await this.ownAddress()) : undefined;
     const counts = { threadId, messageCount: parsed.length, omittedMessages: omitted, ...(webLink ? { webLink } : {}) };
     if (!full) {
       return {

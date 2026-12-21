@@ -244,9 +244,23 @@ function parseResInfos(value: string): { authservId?: string; infos: ResInfo[] }
  */
 export const TRUSTED_AUTHSERV_ID = "mx.google.com";
 
+/**
+ * The id read in this process. An IMAP mailbox (`MAILWARDEN_IMAP`) is received by its own
+ * provider, not by Gmail, so its account file names that provider's authserv-id (GMX stamps
+ * `gmx.net`, measured 20 Dec 2026); set once at startup, like the demo switch, and `undefined`
+ * there means no report is read at all. Same rule as for Gmail: only the topmost report under
+ * that id counts.
+ */
+let trustedAuthservId: string | undefined = TRUSTED_AUTHSERV_ID;
+
+/** Startup only: the authserv-id whose reports this process reads (`undefined`: none). */
+export function setTrustedAuthservId(id: string | undefined): void {
+  trustedAuthservId = id?.toLowerCase();
+}
+
 /** `mx.google.com:25` is the same server as `mx.google.com`. */
 function isTrusted(authservId: string | undefined): boolean {
-  return authservId !== undefined && authservId.replace(/:\d+$/, "") === TRUSTED_AUTHSERV_ID;
+  return authservId !== undefined && trustedAuthservId !== undefined && authservId.replace(/:\d+$/, "").toLowerCase() === trustedAuthservId;
 }
 
 /**

@@ -1,0 +1,222 @@
+/**
+ * The IMAP wire format, pure: splitting a byte stream into responses, reading a response into
+ * values, the command allowlist, and modified UTF-7 for folder names. No socket here, so a corpus
+ * can hold every piece of it.
+ */
+
+/**
+ * One parsed value of a response. An atom or quoted string is a `string`, a literal is a `Buffer`
+ * (headers and bodies arrive as literals and stay bytes until someone knows their charset), `NIL`
+ * is `null`, and a parenthesized list is an array.
+ */
+export type ImapValue = string | Buffer | null | ImapValue[];
+
+/** One server response: the text around its literals, and the literals in order. */
+export interface RawResponse {
+  /** Text segments; segment i is followed by literal i when there is one. */
+  segments: string[];
+  literals: Buffer[];
+}
+
+const LITERAL_AT_END = /\{(\d+)\+?\}$/;
+
+/**
+ * Splits a byte stream into complete responses. Feed it what the socket delivers; it returns the
+ * responses that are complete and keeps the rest for the next call. A response is a line, plus
+ * any literal (`{n}` at the end of a line) and the line that continues after it.
+ */
+export class ResponseSplitter {
+  private buf: Buffer = Buffer.alloc(0);
+  private pending: RawResponse | undefined;
+
+  push(chunk: Buffer): RawResponse[] {
+    this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk;
+    const out: RawResponse[] = [];
+    for (;;) {
+      const cur = this.pending;
+      if (cur && cur.segments.length === cur.literals.length + 1 && this.awaitingLiteral(cur)) {
+        const need = this.awaitingLiteral(cur)!;
+        if (this.buf.length < need) break;
+        cur.literals.push(this.buf.subarray(0, need));
+        this.buf = this.buf.subarray(need);
+        continue;
+      }
+      const eol = this.buf.indexOf("\r\n");
+      if (eol < 0) break;
+      const line = this.buf.subarray(0, eol).toString("latin1");
+      this.buf = this.buf.subarray(eol + 2);
+      const resp = cur ?? { segments: [], literals: [] };
+      resp.segments.push(line);
+      if (LITERAL_AT_END.test(line)) {
+        this.pending = resp;
+        continue;
+      }
+      this.pending = undefined;
+      out.push(resp);
+    }
+    return out;
+  }
+
+  /** The size of the literal the last segment announces, if its bytes have not arrived yet. */
+  private awaitingLiteral(r: RawResponse): number | undefined {
+    if (r.literals.length >= r.segments.length) return undefined;
+    const m = LITERAL_AT_END.exec(r.segments[r.segments.length - 1]);
+    return m ? Number(m[1]) : undefined;
+  }
+}
+
+/** The response as one line of text, literals shown as `{n}` — for messages and logs. */
+export function responseText(r: RawResponse): string {
+  return r.segments.join(" ");
+}
+
+/**
+ * Reads the values of a response, after its first `skip` words (the `*` and the number of
+ * `* 12 FETCH`, say). Atoms keep `[...]` sections whole, so `BODY[HEADER.FIELDS (FROM)]` is one
+ * atom, and `<0>` partial markers stay on the atom too.
+ */
+export function parseValues(r: RawResponse): ImapValue[] {
+  const stack: ImapValue[][] = [[]];
+  const top = () => stack[stack.length - 1];
+  r.segments.forEach((seg, i) => {
+    let text = seg;
+    const hasLiteral = i < r.literals.length;
+    if (hasLiteral) text = text.replace(LITERAL_AT_END, "");
+    let p = 0;
+    while (p < text.length) {
+      const c = text[p];
+      if (c === " ") {
+        p++;
+      } else if (c === "(") {
+        const list: ImapValue[] = [];
+        top().push(list);
+        stack.push(list);
+        p++;
+      } else if (c === ")") {
+        if (stack.length > 1) stack.pop();
+        p++;
+      } else if (c === '"') {
+        let s = "";
+        p++;
+        while (p < text.length && text[p] !== '"') {
+          if (text[p] === "\\" && p + 1 < text.length) p++;
+          s += text[p++];
+        }
+        p++;
+        top().push(s);
+      } else {
+        let s = "";
+        let depth = 0;
+        while (p < text.length) {
+          const d = text[p];
+          if (d === "[") depth++;
+          else if (d === "]") depth = Math.max(0, depth - 1);
+          else if (depth === 0 && (d === " " || d === "(" || d === ")")) break;
+          s += d;
+          p++;
+        }
+        top().push(s.toUpperCase() === "NIL" ? null : s);
+      }
+    }
+    if (hasLiteral) top().push(r.literals[i]);
+  });
+  return stack[0];
+}
+
+/** A list of alternating keys and values (`FETCH (UID 4 FLAGS (\Seen))`) as a map, keys upper-cased. */
+export function pairs(list: ImapValue[]): Map<string, ImapValue> {
+  const m = new Map<string, ImapValue>();
+  for (let i = 0; i + 1 < list.length; i += 2) {
+    const k = list[i];
+    if (typeof k === "string") m.set(k.toUpperCase(), list[i + 1]);
+  }
+  return m;
+}
+
+/** A value as text: a literal is read as UTF-8, NIL as the empty string, a list as nothing. */
+export function asText(v: ImapValue | undefined): string {
+  if (typeof v === "string") return v;
+  if (Buffer.isBuffer(v)) return v.toString("utf8");
+  return "";
+}
+
+// ---- what may be sent ----
+
+/**
+ * The commands mailwarden sends, and nothing else: every command passes here before it reaches
+ * the socket. The IMAP counterpart of `src/egress.ts`.
+ *
+ * Never on the list: EXPUNGE and UID EXPUNGE (the hard delete), DELETE (a folder), RENAME, APPEND,
+ * COPY, and any STORE of the `\Deleted` flag; SELECT, STORE, MOVE and CREATE only with the write
+ * set (`read` opens every folder with EXAMINE, which the server keeps read-only itself).
+ */
+const READ_COMMANDS = /^(CAPABILITY|NOOP|LOGOUT|LOGIN|AUTHENTICATE (PLAIN|XOAUTH2)|LIST|EXAMINE|UID SEARCH|UID FETCH)( |$)/;
+const WRITE_COMMANDS = /^(SELECT|UID STORE|UID MOVE|CREATE)( |$)/;
+const FETCH_FORM = /^UID FETCH [0-9:,*]+ \((UID|FLAGS|INTERNALDATE|RFC822\.SIZE|BODYSTRUCTURE|BODY\.PEEK\[[^\]]*\](<\d+\.\d+>)?)( (UID|FLAGS|INTERNALDATE|RFC822\.SIZE|BODYSTRUCTURE|BODY\.PEEK\[[^\]]*\](<\d+\.\d+>)?))*\)$/;
+const STORE_FORM = /^UID STORE [0-9:,]+ [+-]FLAGS\.SILENT \(([^)]*)\)$/;
+
+export type CommandSet = "read" | "write";
+
+/** Throws unless `command` may be sent with the given set. Pure; exported for tests. */
+export function assertAllowed(command: string, set: CommandSet): void {
+  const word = command.split(" ", 2).join(" ");
+  if (READ_COMMANDS.test(command)) {
+    if (command.startsWith("UID FETCH") && !FETCH_FORM.test(command)) {
+      throw new Error(`IMAP command refused: only UID, FLAGS, INTERNALDATE, RFC822.SIZE, BODYSTRUCTURE and BODY.PEEK may be fetched (${command.slice(0, 80)})`);
+    }
+    return;
+  }
+  if (set === "write" && WRITE_COMMANDS.test(command)) {
+    if (command.startsWith("UID STORE")) {
+      const m = STORE_FORM.exec(command);
+      if (!m) throw new Error(`IMAP command refused: STORE only as +FLAGS.SILENT or -FLAGS.SILENT (${command.slice(0, 80)})`);
+      if (/\\Deleted\b/i.test(m[1])) throw new Error("IMAP command refused: the \\Deleted flag is a hard delete; mailwarden never sets it");
+    }
+    return;
+  }
+  throw new Error(`IMAP command refused: ${word} is not on mailwarden's ${set === "read" ? "read-only " : ""}allowlist`);
+}
+
+/** A string as an IMAP quoted string. Refuses line breaks, which a quoted string cannot carry. */
+export function quoted(s: string): string {
+  if (/[\r\n\0]/.test(s)) throw new Error("IMAP quoted string cannot contain a line break or NUL");
+  return `"${s.replace(/(["\\])/g, "\\$1")}"`;
+}
+
+// ---- modified UTF-7 (RFC 3501 5.1.3), for folder names ----
+
+/** `Entw&APw-rfe` to `Entwürfe`. An undecodable run is left as it stands. */
+export function decodeMailboxName(s: string): string {
+  return s.replace(/&([^-]*)-/g, (all, b64: string) => {
+    if (b64 === "") return "&";
+    const bytes = Buffer.from(b64.replace(/,/g, "/"), "base64");
+    if (bytes.length % 2) return all;
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 2) out += String.fromCharCode(bytes.readUInt16BE(i));
+    return out;
+  });
+}
+
+/** `Entwürfe` to `Entw&APw-rfe`. */
+export function encodeMailboxName(s: string): string {
+  let out = "";
+  let run = "";
+  const flush = () => {
+    if (!run) return;
+    const buf = Buffer.alloc(run.length * 2);
+    for (let i = 0; i < run.length; i++) buf.writeUInt16BE(run.charCodeAt(i), i * 2);
+    out += `&${buf.toString("base64").replace(/=+$/, "").replace(/\//g, ",")}-`;
+    run = "";
+  };
+  for (const ch of s) {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x20 && code <= 0x7e) {
+      flush();
+      out += ch === "&" ? "&-" : ch;
+    } else {
+      run += ch; // a character outside the BMP is two UTF-16 units, which is what UTF-7 wants
+    }
+  }
+  flush();
+  return out;
+}

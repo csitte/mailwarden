@@ -16,6 +16,9 @@ import {
 } from "./auth.js";
 import { Gmail } from "./gmail.js";
 import { sweepSnoozed } from "./snooze.js";
+import { enterImapMode } from "./source.js";
+import { imapAccountName, loadImapAccount, readSetupArgs, runImapSetup } from "./imap/config.js";
+import { setTrustedAuthservId } from "./authentication.js";
 import { startHttp } from "./http.js";
 import { resolveEnabledTiers, scopeGapMessage, serverInstructions } from "./tiers.js";
 import { checkServerEnv } from "./server-env.js";
@@ -127,6 +130,13 @@ async function main(): Promise<void> {
   const toolsArg = readToolsArg(args);
   if (toolsArg !== undefined) process.env.MAILWARDEN_TOOLS = toolsArg;
 
+  // `--imap-setup <name>`: store an IMAP account (host, user; the password in the OS keystore).
+  // A mode of its own, before everything that is about Google.
+  if (args.includes("--imap-setup")) {
+    await runImapSetup(readSetupArgs(args));
+    return;
+  }
+
   const mode = resolveMode(args);
   // Refused next to any mode but `--auth`, so it is read before `--demo` and `--check` take over.
   const manual = manualRequested(args, mode);
@@ -145,6 +155,33 @@ async function main(): Promise<void> {
     }
     serveOnStdio();
     console.error("mailwarden MCP server running on stdio — DEMO: an invented mailbox in memory; nothing reaches Gmail.");
+    return;
+  }
+
+  // `MAILWARDEN_IMAP=<name>`: an IMAP mailbox (GMX and the like) instead of Gmail. Decided before
+  // anything reads a Google token, so such a run never opens one.
+  const imapName = imapAccountName(process.env);
+  if (imapName !== undefined) {
+    if (mode !== "serve" && mode !== "http") {
+      throw new CliError(`MAILWARDEN_IMAP serves an IMAP mailbox; --auth, --check, --revoke and --sweep are for Gmail. Unset MAILWARDEN_IMAP for them.`);
+    }
+    if (accountArg !== undefined || process.env.MAILWARDEN_ACCOUNT) {
+      throw new CliError("MAILWARDEN_IMAP and MAILWARDEN_ACCOUNT name two different mailboxes; set only one.");
+    }
+    const unsupportedTiers = [...resolveEnabledTiers(process.env)].filter((t) => t !== "read");
+    if (unsupportedTiers.length) {
+      throw new CliError(`An IMAP mailbox offers only the read tier so far; remove ${unsupportedTiers.join(", ")} from MAILWARDEN_TOOLS (MAILWARDEN_TOOLS=read).`);
+    }
+    const imapAccount = loadImapAccount(imapName);
+    enterImapMode(imapName, imapAccount);
+    setTrustedAuthservId(imapAccount.authservId);
+    checkServerEnv(process.env);
+    if (mode === "http") {
+      await startHttp(makeServer);
+      return;
+    }
+    serveOnStdio();
+    console.error(`mailwarden MCP server running on stdio — IMAP account "${imapName}", read-only.`);
     return;
   }
 

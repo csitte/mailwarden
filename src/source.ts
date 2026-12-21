@@ -8,8 +8,23 @@ import { getAuth } from "./auth.js";
 import { Gmail } from "./gmail.js";
 import { createDemoMailbox, demoUnsubscribeDeps, type DemoMailbox } from "./demo-api.js";
 import { defaultUnsubscribeDeps, type UnsubscribeDeps } from "./unsubscribe.js";
+import { ImapMailbox, type ImapAccount } from "./imap/mailbox.js";
 
 let demo: DemoMailbox | undefined;
+let imap: { name: string; account: ImapAccount } | undefined;
+
+/**
+ * Serve the IMAP account `name` from now on (`MAILWARDEN_IMAP`). Set once at startup, before any
+ * call, and never turned back: a run that serves an IMAP mailbox never opens a Google token.
+ */
+export function enterImapMode(name: string, account: ImapAccount): void {
+  imap = { name, account };
+}
+
+/** The IMAP account this process serves, or `undefined` when it serves Gmail or the demo. */
+export function imapMode(): string | undefined {
+  return imap?.name;
+}
 
 /** Serve the demo mailbox from now on. Idempotent: the mailbox is created once per process. */
 export function enterDemoMode(now: number = Date.now()): DemoMailbox {
@@ -24,7 +39,10 @@ export function demoMode(): boolean {
 
 /** A Gmail client for one call: fresh auth per call for Google, the one mailbox for the demo. */
 export async function gmailClient(): Promise<Gmail> {
-  return demo ? new Gmail(demo.api()) : new Gmail(await getAuth(false));
+  if (demo) return new Gmail(demo.api());
+  // One connection per call, opened on the first request and closed after the last: live, no cache.
+  if (imap) return new Gmail(new ImapMailbox(imap.account).api());
+  return new Gmail(await getAuth(false));
 }
 
 /** The network the unsubscribe tools use: the real one, or the demo's, which never leaves. */
@@ -35,4 +53,5 @@ export function unsubscribeDeps(): UnsubscribeDeps {
 /** Tests only: leave demo mode again. */
 export function leaveDemoModeForTests(): void {
   demo = undefined;
+  imap = undefined;
 }

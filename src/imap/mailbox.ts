@@ -1,0 +1,557 @@
+/**
+ * A Gmail API over an IMAP mailbox: the object the `Gmail` class takes in place of Google's
+ * client, so every tool runs its real code path against an IMAP account (GMX and the like). The
+ * same move `--demo` makes with its in-memory mailbox (src/demo-api.ts).
+ *
+ * How Gmail's model maps onto IMAP:
+ * - A folder is a label. INBOX is `INBOX`; the folders the server marks `\Sent`, `\Drafts`,
+ *   `\Trash`, `\Junk` are `SENT`, `DRAFT`, `TRASH`, `SPAM`; the `\Archive` folder carries no label
+ *   (archived = not in INBOX, as in Gmail); every other folder is a user label named after it.
+ * - Flags are labels too: no `\Seen` is `UNREAD`, `\Flagged` is `STARRED`, a keyword is a user label.
+ * - A message id is derived from its Message-ID header, so it survives a move between folders
+ *   (an IMAP UID does not). A thread is the messages sharing the first entry of `References`
+ *   (else `In-Reply-To`, else their own Message-ID), the way a mail program threads.
+ *
+ * Live, no cache: every `Gmail` object (one per tool call) opens its own connection and reads the
+ * mailbox's headers once; nothing is kept after the call. Reading only: every folder is opened
+ * with EXAMINE and fetched with BODY.PEEK, so the server itself keeps flags as they are.
+ */
+import { createHash } from "node:crypto";
+import type { gmail_v1 } from "@googleapis/gmail";
+import { decodeCharset } from "../charset.js";
+import { asksForTrashOrSpam, matchesQuery, parseQuery, type QueryContext, type Searchable } from "../demo-query.js";
+import { ImapSession, type Connector, type ImapCredential, type ImapEndpoint } from "./client.js";
+import { filenamesFromStructure, headerParam, headerValue, parseHeaders, snippetFrom, toPayload, type Header, type ParsedLeaf } from "./mime.js";
+import { asText, decodeMailboxName, pairs, parseValues, quoted, type ImapValue } from "./protocol.js";
+
+export interface ImapAccount {
+  endpoint: ImapEndpoint;
+  /** The credential, read when a connection opens (a token may need refreshing first). */
+  credential: () => Promise<ImapCredential>;
+}
+
+type Role = "inbox" | "sent" | "drafts" | "trash" | "spam" | "archive" | "user";
+
+interface Folder {
+  /** The name as the server spells it (modified UTF-7), for commands. */
+  wire: string;
+  /** The name for people. */
+  name: string;
+  role: Role;
+  /** The label this folder is; `undefined` for the archive. */
+  labelId?: string;
+}
+
+interface Msg {
+  id: string;
+  threadId: string;
+  folder: Folder;
+  uid: number;
+  flags: string[];
+  internalDate: number;
+  size: number;
+  headers: Header[];
+  filenames: string[];
+  labelIds: string[];
+  /** Set once the body was read: the payload's text, for free-word search and the snippet. */
+  snippet?: string;
+  text?: string;
+}
+
+interface Snapshot {
+  folders: Folder[];
+  /** Messages by folder and UID, for what a server-side SEARCH answers. */
+  byLoc: Map<string, Msg>;
+  messages: Map<string, Msg>;
+  threads: Map<string, Msg[]>;
+  labels: Map<string, { id: string; name: string; type: "system" | "user" }>;
+}
+
+const SYSTEM_LABELS = ["INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "UNREAD", "STARRED"];
+const ROLE_LABEL: Partial<Record<Role, string>> = { inbox: "INBOX", sent: "SENT", drafts: "DRAFT", trash: "TRASH", spam: "SPAM" };
+
+/** An error shaped like the ones googleapis throws, so `statusOf` and the classifier read it. */
+function httpError(status: number, message: string): Error {
+  return Object.assign(new Error(message), { code: status, status, response: { status, data: { error: { code: status, message } } } });
+}
+
+const unsupported = (what: string) =>
+  Promise.reject(httpError(400, `${what} is not available on an IMAP mailbox: IMAP has no such thing, or mailwarden does not map it yet.`));
+
+const hex16 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
+const firstMsgId = (v: string) => /<[^>]+>/.exec(v)?.[0].toLowerCase();
+
+/** Which role a LIST line's attributes and name give a folder. Pure; exported for tests. */
+export function folderRole(attrs: readonly string[], name: string): Role | "skip" {
+  const a = attrs.map((x) => x.toLowerCase());
+  if (a.includes("\\noselect") || a.includes("\\nonexistent")) return "skip";
+  if (name.toUpperCase() === "INBOX") return "inbox";
+  if (a.includes("\\sent")) return "sent";
+  if (a.includes("\\drafts")) return "drafts";
+  if (a.includes("\\trash")) return "trash";
+  if (a.includes("\\junk")) return "spam";
+  if (a.includes("\\archive")) return "archive";
+  return "user";
+}
+
+/** The thread key of a message: the root its `References` name, else `In-Reply-To`, else itself. */
+export function threadRoot(headers: readonly Header[], fallback: string): string {
+  return (
+    firstMsgId(headerValue(headers, "References")) ??
+    firstMsgId(headerValue(headers, "In-Reply-To")) ??
+    firstMsgId(headerValue(headers, "Message-ID")) ??
+    fallback
+  );
+}
+
+/** Whether a query has free words, which only a message's text can answer. */
+function needsText(q: string): boolean {
+  if (!q.trim()) return false;
+  let found = false;
+  const visit = (n: unknown) => {
+    if (found || !n || typeof n !== "object") return;
+    const node = n as { kind?: string; op?: string; items?: unknown[]; item?: unknown };
+    if (node.kind === "term" && !node.op) found = true;
+    node.items?.forEach(visit);
+    if (node.item) visit(node.item);
+  };
+  try {
+    visit(parseQuery(q));
+  } catch {
+    return true;
+  }
+  return found;
+}
+
+/**
+ * The free words every hit must contain: those standing at the top level of the query, joined by
+ * AND. `undefined` when a free word stands under OR or NOT, which a server-side search for words
+ * cannot narrow to. Pure; exported for tests.
+ */
+export function requiredFreeWords(q: string): string[] | undefined {
+  type N = { kind?: string; op?: string; value?: string; items?: N[]; item?: N };
+  let root: N;
+  try {
+    root = parseQuery(q) as N;
+  } catch {
+    return undefined;
+  }
+  const hasFree = (n: N | undefined): boolean =>
+    !!n && ((n.kind === "term" && !n.op) || (n.items ?? []).some(hasFree) || hasFree(n.item));
+  const top = root.kind === "and" ? (root.items ?? []) : [root];
+  const words: string[] = [];
+  for (const n of top) {
+    if (n.kind === "term") {
+      if (!n.op && n.value) words.push(n.value);
+    } else if (hasFree(n)) {
+      return undefined;
+    }
+  }
+  return words;
+}
+
+/** How many messages a query with a free word under OR or NOT may read whole, newest first. */
+const BODY_SCAN_LIMIT = 200;
+
+function charsetText(l: ParsedLeaf, headersOf: () => string): string {
+  const cs = headerParam(headersOf(), "charset") ?? "utf-8";
+  try {
+    return decodeCharset(l.data, cs);
+  } catch {
+    return l.data.toString("utf8");
+  }
+}
+
+export interface ImapMailboxOptions {
+  connector?: Connector;
+  now?: () => number;
+  /** Milliseconds a connection stays open after the last call; the next call reuses it. */
+  idleMs?: number;
+}
+
+export class ImapMailbox {
+  private session: ImapSession | undefined;
+  private opening: Promise<ImapSession> | undefined;
+  private examined: string | undefined;
+  private snap: Promise<Snapshot> | undefined;
+  private idle: NodeJS.Timeout | undefined;
+  private busy = 0;
+
+  constructor(
+    private readonly account: ImapAccount,
+    private readonly opts: ImapMailboxOptions = {},
+  ) {}
+
+  // ---- connection ----
+
+  private async conn(): Promise<ImapSession> {
+    if (this.session) return this.session;
+    this.opening ??= (async () => {
+      const s = new ImapSession(this.account.endpoint, { set: "read", connector: this.opts.connector });
+      await s.open(await this.account.credential());
+      this.session = s;
+      return s;
+    })();
+    try {
+      return await this.opening;
+    } catch (e) {
+      this.opening = undefined;
+      throw e;
+    }
+  }
+
+  /** Runs one API call; the connection closes once no call has run for `idleMs`. */
+  private async run<T>(fn: () => Promise<T>): Promise<T> {
+    this.busy++;
+    if (this.idle) clearTimeout(this.idle);
+    try {
+      return await fn();
+    } finally {
+      if (--this.busy === 0) {
+        this.idle = setTimeout(() => void this.close(), this.opts.idleMs ?? 1_500);
+        this.idle.unref?.();
+      }
+    }
+  }
+
+  /** Closes the connection and forgets what it read. */
+  async close(): Promise<void> {
+    const s = this.session;
+    this.session = undefined;
+    this.opening = undefined;
+    this.examined = undefined;
+    this.snap = undefined;
+    await s?.close();
+  }
+
+  private async examine(s: ImapSession, f: Folder): Promise<number> {
+    const res = await s.cmd(`EXAMINE ${quoted(f.wire)}`);
+    this.examined = f.wire;
+    for (const r of res) {
+      const m = /^\* (\d+) EXISTS/i.exec(r.segments[0]);
+      if (m) return Number(m[1]);
+    }
+    return 0;
+  }
+
+  // ---- reading the mailbox ----
+
+  private snapshot(): Promise<Snapshot> {
+    this.snap ??= this.load().catch((e) => {
+      this.snap = undefined;
+      throw e;
+    });
+    return this.snap;
+  }
+
+  private async load(): Promise<Snapshot> {
+    const s = await this.conn();
+    const folders: Folder[] = [];
+    const labels = new Map<string, { id: string; name: string; type: "system" | "user" }>();
+    for (const id of SYSTEM_LABELS) labels.set(id, { id, name: id, type: "system" });
+    for (const r of await s.cmd(`LIST "" "*"`)) {
+      const v = parseValues(r);
+      // * LIST (\HasNoChildren \Archive) "/" Archiv
+      if (v[1] !== "LIST" || !Array.isArray(v[2])) continue;
+      const wire = asText(v[4]);
+      const name = decodeMailboxName(wire);
+      const role = folderRole(v[2].map(asText), wire);
+      if (role === "skip") continue;
+      const labelId = ROLE_LABEL[role] ?? (role === "user" ? `Label_F${hex16(`folder:${name}`)}` : undefined);
+      if (role === "user" && labelId) labels.set(labelId, { id: labelId, name, type: "user" });
+      folders.push({ wire, name, role, labelId });
+    }
+
+    const messages = new Map<string, Msg>();
+    const threads = new Map<string, Msg[]>();
+    const byLoc = new Map<string, Msg>();
+    for (const f of folders) {
+      const exists = await this.examine(s, f);
+      if (!exists) continue;
+      const res = await s.cmd("UID FETCH 1:* (UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER])");
+      for (const r of res) {
+        const v = parseValues(r);
+        if (v[2] !== "FETCH" || !Array.isArray(v[3])) continue;
+        const p = pairs(v[3]);
+        const uid = Number(asText(p.get("UID")));
+        const head = p.get("BODY[HEADER]");
+        const headers = Buffer.isBuffer(head) ? parseHeaders(head) : [];
+        const flags = (Array.isArray(p.get("FLAGS")) ? (p.get("FLAGS") as ImapValue[]) : []).map(asText);
+        const mid = firstMsgId(headerValue(headers, "Message-ID"));
+        let id = hex16(mid ? `m:${mid}` : `x:${f.name}:${uid}`);
+        if (messages.has(id)) id = hex16(`m:${mid}:${f.name}`);
+        const labelIds: string[] = [];
+        if (f.labelId) labelIds.push(f.labelId);
+        if (!flags.some((x) => x.toLowerCase() === "\\seen") && f.role !== "sent" && f.role !== "drafts") labelIds.push("UNREAD");
+        if (flags.some((x) => x.toLowerCase() === "\\flagged")) labelIds.push("STARRED");
+        for (const k of flags.filter((x) => !x.startsWith("\\") && x !== "$NotJunk" && x !== "$Junk")) {
+          const kid = `Label_K${hex16(`keyword:${k}`)}`;
+          labels.set(kid, { id: kid, name: k, type: "user" });
+          labelIds.push(kid);
+        }
+        const threadId = hex16(`t:${threadRoot(headers, `${f.name}:${uid}`)}`);
+        const date = Date.parse(asText(p.get("INTERNALDATE")).replace(/^(\d+)-(\w+)-(\d+) /, "$2 $1 $3 "));
+        const msg: Msg = {
+          id,
+          threadId,
+          folder: f,
+          uid,
+          flags,
+          internalDate: Number.isFinite(date) ? date : 0,
+          size: Number(asText(p.get("RFC822.SIZE"))) || 0,
+          headers,
+          filenames: filenamesFromStructure(p.get("BODYSTRUCTURE")),
+          labelIds,
+        };
+        messages.set(id, msg);
+        byLoc.set(`${f.wire}\0${uid}`, msg);
+        threads.set(threadId, [...(threads.get(threadId) ?? []), msg]);
+      }
+    }
+    for (const list of threads.values()) list.sort((a, b) => a.internalDate - b.internalDate);
+    return { folders, byLoc, messages, threads, labels };
+  }
+
+  /** The raw message, read with BODY.PEEK so it stays unread. */
+  private async raw(m: Msg): Promise<Buffer> {
+    const s = await this.conn();
+    if (this.examined !== m.folder.wire) await this.examine(s, m.folder);
+    for (const r of await s.cmd(`UID FETCH ${m.uid} (UID BODY.PEEK[])`)) {
+      const v = parseValues(r);
+      if (v[2] !== "FETCH" || !Array.isArray(v[3])) continue;
+      const body = pairs(v[3]).get("BODY[]");
+      if (Buffer.isBuffer(body)) return body;
+    }
+    throw httpError(404, "Requested entity was not found.");
+  }
+
+  private async full(m: Msg): Promise<{ payload: gmail_v1.Schema$MessagePart; leaves: ParsedLeaf[] }> {
+    const leaves: ParsedLeaf[] = [];
+    const payload = toPayload(await this.raw(m), (partId) => `mwimap-${partId || "0"}`, leaves);
+    const ctOf = (partId: string) => {
+      const find = (p: gmail_v1.Schema$MessagePart): gmail_v1.Schema$MessagePart | undefined =>
+        p.partId === partId ? p : p.parts?.map(find).find(Boolean);
+      return headerValue((find(payload)?.headers ?? []) as Header[], "Content-Type");
+    };
+    m.snippet = snippetFrom(leaves, (l) => charsetText(l, () => ctOf(l.partId)));
+    m.text = leaves
+      .filter((l) => l.mimeType.startsWith("text/") && !l.filename)
+      .map((l) => charsetText(l, () => ctOf(l.partId)))
+      .join(" ");
+    return { payload, leaves };
+  }
+
+  private context(snap: Snapshot, now: number): QueryContext {
+    return {
+      now,
+      self: this.account.endpoint.user,
+      labelIdsNamed: (name) => {
+        const norm = (s: string) => s.toLowerCase().replace(/[\s/_-]+/g, "-");
+        const want = norm(name);
+        return [...snap.labels.values()].filter((l) => norm(l.name) === want || l.id.toLowerCase() === want).map((l) => l.id);
+      },
+      isUserLabel: (id) => snap.labels.get(id)?.type === "user",
+    };
+  }
+
+  private searchable(m: Msg, serverText = ""): Searchable {
+    const h = (n: string) => headerValue(m.headers, n);
+    return {
+      labelIds: m.labelIds,
+      from: h("From"),
+      to: h("To"),
+      cc: h("Cc"),
+      bcc: h("Bcc"),
+      subject: h("Subject"),
+      listId: h("List-Id"),
+      messageId: h("Message-ID"),
+      text: `${m.text ?? ""} ${m.snippet ?? ""} ${serverText}`,
+      filenames: m.filenames,
+      date: m.internalDate,
+      size: m.size,
+    };
+  }
+
+  private async matching(q: string | undefined, labelIds: string[] | undefined, includeSpamTrash: boolean | undefined): Promise<Msg[]> {
+    const snap = await this.snapshot();
+    const query = q ?? "";
+    const keepTrash = includeSpamTrash === true || asksForTrashOrSpam(query) || (labelIds ?? []).some((l) => l === "TRASH" || l === "SPAM");
+    let candidates = [...snap.messages.values()].filter((m) => {
+      if (!keepTrash && (m.labelIds.includes("TRASH") || m.labelIds.includes("SPAM"))) return false;
+      return !labelIds?.length || labelIds.every((l) => m.labelIds.includes(l));
+    });
+    // Free words need the text. Where every hit must contain them, the server searches for them
+    // (IMAP SEARCH TEXT, folder by folder) and only its hits stay candidates; their text is not
+    // read, and the words the server confirmed stand in for it. A free word under OR or NOT
+    // cannot be narrowed that way: then the newest candidates are read whole, up to a limit.
+    let serverHits: { ids: Set<string>; words: string } | undefined;
+    if (needsText(query)) {
+      const words = requiredFreeWords(query);
+      if (words?.length) {
+        const ids = await this.serverTextSearch(snap, words, new Set(candidates.map((m) => m.folder)));
+        candidates = candidates.filter((m) => ids.has(m.id));
+        serverHits = { ids, words: words.join(" ") };
+      } else {
+        candidates.sort((a, b) => b.internalDate - a.internalDate);
+        if (candidates.length > BODY_SCAN_LIMIT) {
+          throw httpError(
+            400,
+            `This query has a free word under OR or NOT, which an IMAP server cannot search for; mailwarden would have to read ${candidates.length} messages whole. Narrow it with newer_than:, in: or from: to at most ${BODY_SCAN_LIMIT} messages, or drop the OR/NOT around the word.`,
+          );
+        }
+        for (const m of candidates) if (m.text === undefined) await this.full(m);
+      }
+    }
+    const ctx = this.context(snap, (this.opts.now ?? Date.now)());
+    if (query) candidates = candidates.filter((m) => matchesQuery(query, this.searchable(m, serverHits?.ids.has(m.id) ? serverHits.words : ""), ctx));
+    return candidates;
+  }
+
+  /** The messages that contain every word, by the server's own TEXT search in each folder. */
+  private async serverTextSearch(snap: Snapshot, words: string[], folders: Set<Folder>): Promise<Set<string>> {
+    const s = await this.conn();
+    const nonSync = s.capabilities.has("LITERAL+") || s.capabilities.has("LITERAL-");
+    const arg = (w: string) => {
+      if (/^[\x20-\x7e]*$/.test(w)) return quoted(w);
+      const bytes = Buffer.byteLength(w, "utf8");
+      if (!nonSync || bytes > 4096) throw httpError(400, `This IMAP server cannot be searched for "${w}" (non-ASCII words need LITERAL+). Search by from:, subject: or a date instead.`);
+      return `{${bytes}+}\r\n${w}`;
+    };
+    const criteria = words.map((w) => `TEXT ${arg(w)}`).join(" ");
+    const ascii = words.every((w) => /^[\x20-\x7e]*$/.test(w));
+    const ids = new Set<string>();
+    for (const f of snap.folders) {
+      if (!folders.has(f)) continue;
+      await this.examine(s, f);
+      const res = await s.cmd(`UID SEARCH ${ascii ? "" : "CHARSET UTF-8 "}${criteria}`);
+      for (const r of res) {
+        if (!/^\* SEARCH\b/i.test(r.segments[0])) continue;
+        for (const uid of r.segments[0].slice(8).trim().split(/\s+/).filter(Boolean)) {
+          const m = snap.byLoc.get(`${f.wire}\0${uid}`);
+          if (m) ids.add(m.id);
+        }
+      }
+    }
+    return ids;
+  }
+
+  private async apiMessage(m: Msg, format: string, metadataHeaders?: string[]): Promise<gmail_v1.Schema$Message> {
+    const base: gmail_v1.Schema$Message = {
+      id: m.id,
+      threadId: m.threadId,
+      labelIds: [...m.labelIds],
+      snippet: m.snippet ?? "",
+      historyId: "1",
+      internalDate: String(m.internalDate),
+      sizeEstimate: m.size,
+    };
+    if (format === "minimal") return base;
+    if (format === "metadata") {
+      const want = metadataHeaders?.map((h) => h.toLowerCase());
+      const headers = want?.length ? m.headers.filter((h) => want.includes(h.name.toLowerCase())) : m.headers;
+      return { ...base, payload: { mimeType: headerValue(m.headers, "Content-Type").split(";", 1)[0].trim() || "text/plain", headers } };
+    }
+    const { payload } = await this.full(m);
+    return { ...base, snippet: m.snippet ?? "", payload };
+  }
+
+  /** The object the `Gmail` class takes in place of googleapis' client. */
+  api(): gmail_v1.Gmail {
+    const ok = <T>(data: T) => ({ data, status: 200 });
+    const page = <T>(items: T[], max: number | null | undefined, token: string | null | undefined) => {
+      if (token && !/^\d+$/.test(token)) throw httpError(400, "Invalid pageToken");
+      const start = token ? Number(token) : 0;
+      const size = Math.max(1, Math.min(max ?? 100, 500));
+      const slice = items.slice(start, start + size);
+      return { slice, next: start + size < items.length ? String(start + size) : undefined };
+    };
+    const thread = async (id: string) => {
+      const list = (await this.snapshot()).threads.get(id);
+      if (!list) throw httpError(404, "Requested entity was not found.");
+      return list;
+    };
+    const users = {
+      getProfile: async () => {
+        const snap = await this.snapshot();
+        return ok({ emailAddress: this.account.endpoint.user, messagesTotal: snap.messages.size, threadsTotal: snap.threads.size, historyId: "1" });
+      },
+      threads: {
+        list: async (p: gmail_v1.Params$Resource$Users$Threads$List) => {
+          const found = await this.matching(p.q ?? undefined, p.labelIds ?? undefined, p.includeSpamTrash ?? undefined);
+          const snap = await this.snapshot();
+          const latest = (tid: string) => Math.max(...(snap.threads.get(tid) ?? []).map((m) => m.internalDate));
+          const ids = [...new Set(found.map((m) => m.threadId))].sort((a, b) => latest(b) - latest(a));
+          const { slice, next } = page(ids, p.maxResults, p.pageToken);
+          // Gmail answers with the snippet of each thread's last message; IMAP has none to give,
+          // so the last message of each listed thread is read (BODY.PEEK) for it.
+          for (const id of slice) {
+            const last = snap.threads.get(id)?.at(-1);
+            if (last && last.snippet === undefined) await this.full(last).catch(() => undefined);
+          }
+          return ok({
+            threads: slice.map((id) => ({ id, snippet: snap.threads.get(id)?.at(-1)?.snippet ?? "", historyId: "1" })),
+            resultSizeEstimate: ids.length,
+            ...(next ? { nextPageToken: next } : {}),
+          });
+        },
+        get: async (p: gmail_v1.Params$Resource$Users$Threads$Get) => {
+          const list = await thread(p.id!);
+          const messages = [];
+          for (const m of list) messages.push(await this.apiMessage(m, p.format ?? "full", p.metadataHeaders ?? undefined));
+          return ok({ id: p.id, historyId: "1", messages });
+        },
+        modify: () => unsupported("Changing labels"),
+      },
+      messages: {
+        list: async (p: gmail_v1.Params$Resource$Users$Messages$List) => {
+          const found = await this.matching(p.q ?? undefined, p.labelIds ?? undefined, p.includeSpamTrash ?? undefined);
+          found.sort((a, b) => b.internalDate - a.internalDate);
+          const { slice, next } = page(found, p.maxResults, p.pageToken);
+          return ok({ messages: slice.map((m) => ({ id: m.id, threadId: m.threadId })), resultSizeEstimate: found.length, ...(next ? { nextPageToken: next } : {}) });
+        },
+        get: async (p: gmail_v1.Params$Resource$Users$Messages$Get) => {
+          const m = (await this.snapshot()).messages.get(p.id!);
+          if (!m) throw httpError(404, "Requested entity was not found.");
+          return ok(await this.apiMessage(m, p.format ?? "full", p.metadataHeaders ?? undefined));
+        },
+        batchModify: () => unsupported("Changing labels"),
+        attachments: {
+          get: async (p: gmail_v1.Params$Resource$Users$Messages$Attachments$Get) => {
+            const m = (await this.snapshot()).messages.get(p.messageId!);
+            const partId = /^mwimap-(.*)$/.exec(p.id ?? "")?.[1];
+            if (!m || partId === undefined) throw httpError(404, "Requested entity was not found.");
+            const { leaves } = await this.full(m);
+            const leaf = leaves.find((l) => (l.partId || "0") === partId);
+            if (!leaf) throw httpError(404, "Requested entity was not found.");
+            return ok({ attachmentId: p.id, size: leaf.data.length, data: leaf.data.toString("base64url") });
+          },
+        },
+      },
+      labels: {
+        list: async () => ok({ labels: [...(await this.snapshot()).labels.values()].map((l) => ({ ...l })) }),
+        create: () => unsupported("Creating labels"),
+        patch: () => unsupported("Label colors"),
+        delete: () => unsupported("Deleting labels"),
+      },
+      history: { list: () => unsupported("The change history (what_changed)") },
+      settings: {
+        filters: { list: () => unsupported("Filters"), create: () => unsupported("Filters"), delete: () => unsupported("Filters") },
+        sendAs: { list: () => unsupported("Send-as addresses") },
+      },
+      drafts: { create: () => unsupported("Drafts"), update: () => unsupported("Drafts"), get: () => unsupported("Drafts") },
+    };
+    // Every method answers with a promise and goes through `run`, which keeps one connection for
+    // the calls of one tool and closes it after.
+    const wrap = (o: Record<string, unknown>): Record<string, unknown> =>
+      Object.fromEntries(
+        Object.entries(o).map(([k, v]) => [
+          k,
+          typeof v === "function"
+            ? (...a: unknown[]) => this.run(() => Promise.resolve().then(() => (v as (...x: unknown[]) => unknown)(...a)))
+            : wrap(v as Record<string, unknown>),
+        ]),
+      );
+    // `mailwardenWebLinks: false`: the Gmail class offers no link into Gmail's web interface.
+    return { users: wrap(users), mailwardenWebLinks: false } as unknown as gmail_v1.Gmail;
+  }
+}

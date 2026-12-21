@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **IMAP mailboxes, reading only (experimental).** `MAILWARDEN_IMAP=<name>` serves an IMAP account
+  (GMX and the like) instead of Gmail, through the same read tools: `search`, `get_thread`,
+  `read_attachment`, `list_labels`, `get_profile`, the digest and the subscription list. Folders and
+  flags appear as Gmail labels (INBOX, the archive as no label, trash and spam left out of a search
+  unless named, unread, starred, other folders and keywords as user labels); a message keeps its id
+  across folders. `mailwarden --imap-setup <name> --host <host> --user <address>` asks for the
+  (app) password twice, logs in with it once and only then keeps it in the OS keystore. Every IMAP
+  command passes an allowlist: folders are opened with EXAMINE and messages fetched with BODY.PEEK,
+  so nothing is marked read; EXPUNGE, DELETE and the `\Deleted` flag are never sent. SPF, DKIM and
+  DMARC are read from the provider's own report when the account names its authserv-id
+  (`--authserv-id gmx.net`). Changing a mailbox (archive, read state, trash) comes later.
+
 ### Changed
 - **The plugin's setup skill knows the guided setup.** It still sent the user through the classic
   console steps and called the Production consent screen the thing to get right; since 0.38.0

@@ -1,0 +1,333 @@
+import { describe, expect, it } from "vitest";
+import {
+  assertAllowed,
+  decodeMailboxName,
+  encodeMailboxName,
+  pairs,
+  parseValues,
+  ResponseSplitter,
+} from "../src/imap/protocol.js";
+import { decodeTransfer, filenamesFromStructure, headerParam, parseHeaders, toPayload, type ParsedLeaf } from "../src/imap/mime.js";
+import { folderRole, ImapMailbox, requiredFreeWords, threadRoot } from "../src/imap/mailbox.js";
+import { ImapSession } from "../src/imap/client.js";
+import { parseImapConfig, readSetupArgs } from "../src/imap/config.js";
+import { Gmail } from "../src/gmail.js";
+import { parseAuthentication, setTrustedAuthservId, TRUSTED_AUTHSERV_ID } from "../src/authentication.js";
+import { fakeImap, rawMessage, type FakeFolder } from "./imap-fake.js";
+
+describe("IMAP wire format", () => {
+  it("splits responses at line ends and keeps a literal with its line, even across chunks", () => {
+    const s = new ResponseSplitter();
+    const out = [
+      ...s.push(Buffer.from("* 1 FETCH (UID 7 BODY[HEADER] {5}\r\nab")),
+      ...s.push(Buffer.from("c\r\n)\r\n* OK done\r\nM1 OK fine\r\n")),
+    ];
+    expect(out).toHaveLength(3);
+    expect(out[0].literals[0].toString()).toBe("abc\r\n");
+    const v = parseValues(out[0]);
+    expect(v.slice(0, 2)).toEqual(["*", "1"]);
+    const p = pairs(v[3] as never);
+    expect(p.get("UID")).toBe("7");
+    expect((p.get("BODY[HEADER]") as Buffer).toString()).toBe("abc\r\n");
+  });
+
+  it("keeps a section with spaces as one atom and reads NIL, quoted strings and lists", () => {
+    const s = new ResponseSplitter();
+    const [r] = s.push(Buffer.from('* LIST (\\HasNoChildren \\Archive) "/" Archiv\r\n'));
+    expect(parseValues(r)).toEqual(["*", "LIST", ["\\HasNoChildren", "\\Archive"], "/", "Archiv"]);
+    const [f] = s.push(Buffer.from('* 2 FETCH (BODY[HEADER.FIELDS (FROM SUBJECT)] NIL X "a \\"b\\"")\r\n'));
+    expect(pairs(parseValues(f)[3] as never).get("BODY[HEADER.FIELDS (FROM SUBJECT)]")).toBeNull();
+    expect(pairs(parseValues(f)[3] as never).get("X")).toBe('a "b"');
+  });
+
+  it("decodes and encodes modified UTF-7 folder names", () => {
+    expect(decodeMailboxName("Entw&APw-rfe")).toBe("Entwürfe");
+    expect(decodeMailboxName("Gel&APY-scht")).toBe("Gelöscht");
+    expect(decodeMailboxName("A&-B")).toBe("A&B");
+    for (const n of ["Entwürfe", "Gelöscht", "A&B", "日本語", "MCP/Snoozed/2026-12-24"]) expect(decodeMailboxName(encodeMailboxName(n))).toBe(n);
+    expect(encodeMailboxName("Entwürfe")).toBe("Entw&APw-rfe");
+  });
+});
+
+describe("IMAP allowlist", () => {
+  it("lets the read set through and nothing that changes the mailbox", () => {
+    for (const c of ["CAPABILITY", "LIST \"\" \"*\"", 'EXAMINE "INBOX"', "UID SEARCH TEXT \"x\"", "UID FETCH 1:* (UID FLAGS BODY.PEEK[HEADER])", "LOGOUT"]) {
+      expect(() => assertAllowed(c, "read")).not.toThrow();
+    }
+    for (const c of ['SELECT "INBOX"', "UID STORE 1 +FLAGS.SILENT (\\Seen)", 'UID MOVE 1 "Archiv"', "EXPUNGE", "UID EXPUNGE 1", 'DELETE "x"', 'APPEND "INBOX" {3}', 'COPY 1 "x"', 'CREATE "x"']) {
+      expect(() => assertAllowed(c, "read")).toThrow(/refused/);
+    }
+  });
+
+  it("refuses a fetch that would mark a message read (BODY[] without PEEK)", () => {
+    expect(() => assertAllowed("UID FETCH 1 (BODY[])", "read")).toThrow(/BODY\.PEEK/);
+    expect(() => assertAllowed("UID FETCH 1 (RFC822)", "read")).toThrow(/refused/);
+    expect(() => assertAllowed("UID FETCH 1 (UID BODY.PEEK[])", "read")).not.toThrow();
+  });
+
+  it("never lets \\Deleted or EXPUNGE through, not even with the write set", () => {
+    expect(() => assertAllowed("UID STORE 1 +FLAGS.SILENT (\\Deleted)", "write")).toThrow(/hard delete/);
+    expect(() => assertAllowed("UID STORE 1 +FLAGS.SILENT (\\Seen \\deleted)", "write")).toThrow(/hard delete/);
+    expect(() => assertAllowed("EXPUNGE", "write")).toThrow(/refused/);
+    expect(() => assertAllowed("UID EXPUNGE 4", "write")).toThrow(/refused/);
+    expect(() => assertAllowed('DELETE "Archiv"', "write")).toThrow(/refused/);
+    expect(() => assertAllowed("UID STORE 1 +FLAGS.SILENT (\\Seen)", "write")).not.toThrow();
+    expect(() => assertAllowed("UID STORE 1 FLAGS (\\Seen)", "write")).toThrow(/STORE only/);
+  });
+});
+
+describe("MIME to Gmail payload", () => {
+  const raw = rawMessage([
+    "From: A <a@example.com>",
+    "Subject: =?UTF-8?Q?Gr=C3=BC=C3=9Fe?=",
+    "Content-Type: multipart/mixed; boundary=\"outer\"",
+    "",
+    "preamble",
+    "--outer",
+    "Content-Type: multipart/alternative; boundary=inner",
+    "",
+    "--inner",
+    "Content-Type: text/plain; charset=iso-8859-1",
+    "Content-Transfer-Encoding: quoted-printable",
+    "",
+    "Gr=FC=DFe, soft=",
+    "break",
+    "--inner",
+    "Content-Type: text/html; charset=utf-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from("<p>Grüße</p>").toString("base64"),
+    "--inner--",
+    "--outer",
+    "Content-Type: application/pdf",
+    "Content-Disposition: attachment; filename*=UTF-8''Rechnung%20M%C3%A4rz.pdf",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from("%PDF-1.4 x").toString("base64"),
+    "--outer--",
+    "",
+  ]);
+
+  it("builds Gmail's part tree with part ids, decoded bodies and attachment ids", () => {
+    const leaves: ParsedLeaf[] = [];
+    const p = toPayload(Buffer.from(raw, "utf8"), (id) => `att-${id}`, leaves);
+    expect(p.partId).toBe("");
+    expect(p.mimeType).toBe("multipart/mixed");
+    expect(p.headers?.find((h) => h.name === "Subject")?.value).toBe("=?UTF-8?Q?Gr=C3=BC=C3=9Fe?=");
+    const [alt, pdf] = p.parts!;
+    expect(alt.partId).toBe("0");
+    expect(alt.parts!.map((x) => [x.partId, x.mimeType])).toEqual([["0.0", "text/plain"], ["0.1", "text/html"]]);
+    expect(Buffer.from(alt.parts![0].body!.data!, "base64url").toString("latin1")).toBe("Grüße, softbreak");
+    expect(Buffer.from(alt.parts![1].body!.data!, "base64url").toString("utf8")).toBe("<p>Grüße</p>");
+    expect(pdf).toMatchObject({ partId: "1", mimeType: "application/pdf", filename: "Rechnung März.pdf", body: { attachmentId: "att-1", size: 10 } });
+    expect(pdf.body!.data).toBeUndefined();
+    expect(leaves.find((l) => l.partId === "1")!.data.toString()).toBe("%PDF-1.4 x");
+  });
+
+  it("reads a single-part message and a message without Content-Type as text/plain", () => {
+    const p = toPayload(Buffer.from("Subject: x\r\n\r\nhello\r\n"), () => "a");
+    expect(p).toMatchObject({ partId: "", mimeType: "text/plain", filename: "" });
+    expect(Buffer.from(p.body!.data!, "base64url").toString()).toBe("hello\r\n");
+  });
+
+  it("unfolds headers and reads parameters, RFC 2231 continuations included", () => {
+    expect(parseHeaders(Buffer.from("Subject: a\r\n b\r\nX: y\r\n"))).toEqual([
+      { name: "Subject", value: "a b" },
+      { name: "X", value: "y" },
+    ]);
+    expect(headerParam('text/plain; charset="iso-8859-1"', "charset")).toBe("iso-8859-1");
+    expect(headerParam("attachment; filename*0*=UTF-8''a%C3%A4; filename*1*=b.txt", "filename")).toBe("aäb.txt");
+    expect(decodeTransfer(Buffer.from("a=3Db=\r\nc"), "quoted-printable").toString()).toBe("a=bc");
+  });
+
+  it("finds attachment names in a BODYSTRUCTURE without reading the body", () => {
+    const s = new ResponseSplitter();
+    const [r] = s.push(
+      Buffer.from(
+        '* 1 FETCH (BODYSTRUCTURE (("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 4 1 NIL NIL NIL NIL)("APPLICATION" "PDF" ("NAME" "a.pdf") NIL NIL "BASE64" 100 NIL ("ATTACHMENT" ("FILENAME" "a.pdf")) NIL NIL) "MIXED" ("BOUNDARY" "x") NIL NIL NIL))\r\n',
+      ),
+    );
+    expect(filenamesFromStructure(pairs(parseValues(r)[3] as never).get("BODYSTRUCTURE"))).toEqual(["a.pdf"]);
+  });
+});
+
+describe("IMAP mapping, pure parts", () => {
+  it("gives folders their Gmail role by special-use attribute", () => {
+    expect(folderRole([], "INBOX")).toBe("inbox");
+    expect(folderRole(["\\HasNoChildren", "\\Archive"], "Archiv")).toBe("archive");
+    expect(folderRole(["\\Trash"], "Gel&APY-scht")).toBe("trash");
+    expect(folderRole(["\\Junk"], "Spamverdacht")).toBe("spam");
+    expect(folderRole(["\\Sent"], "Gesendet")).toBe("sent");
+    expect(folderRole(["\\Noselect"], "x")).toBe("skip");
+    expect(folderRole([], "Belege")).toBe("user");
+  });
+
+  it("threads by the root References names", () => {
+    const h = (o: Record<string, string>) => Object.entries(o).map(([name, value]) => ({ name, value }));
+    expect(threadRoot(h({ "Message-ID": "<A@x>" }), "f")).toBe("<a@x>");
+    expect(threadRoot(h({ "Message-ID": "<B@x>", References: "<A@x> <C@x>" }), "f")).toBe("<a@x>");
+    expect(threadRoot(h({ "Message-ID": "<B@x>", "In-Reply-To": "<A@x>" }), "f")).toBe("<a@x>");
+    expect(threadRoot([], "fallback")).toBe("fallback");
+  });
+
+  it("knows which free words every hit must contain", () => {
+    expect(requiredFreeWords("Diffoniq 2.7 newer_than:7d")).toEqual(["Diffoniq", "2.7"]);
+    expect(requiredFreeWords("from:a")).toEqual([]);
+    expect(requiredFreeWords("a OR b")).toBeUndefined();
+    expect(requiredFreeWords("a -b")).toBeUndefined();
+    expect(requiredFreeWords("a -from:x")).toEqual(["a"]);
+  });
+
+  it("reads an account file and refuses plain IMAP", () => {
+    expect(parseImapConfig('{"host":"imap.gmx.net","user":"u@gmx.at"}', "f")).toEqual({ host: "imap.gmx.net", port: 993, user: "u@gmx.at" });
+    expect(parseImapConfig('{"host":"imap.gmx.net","user":"u","authservId":"gmx.net"}', "f").authservId).toBe("gmx.net");
+    expect(() => parseImapConfig('{"host":"imap.gmx.net","user":"u","port":143}', "f")).toThrow(/TLS/);
+    expect(() => parseImapConfig('{"host":"a b","user":"u"}', "f")).toThrow(/host/);
+    expect(() => parseImapConfig("{", "f")).toThrow(/JSON/);
+    expect(readSetupArgs(["--imap-setup", "gmx", "--host", "imap.gmx.net", "--user", "u@gmx.at", "--authserv-id", "gmx.net"])).toEqual({
+      name: "gmx",
+      host: "imap.gmx.net",
+      user: "u@gmx.at",
+      port: 993,
+      authservId: "gmx.net",
+    });
+    expect(() => readSetupArgs(["--imap-setup", "GMX"])).toThrow(/lowercase/);
+  });
+
+  it("reads Authentication-Results only under the authserv-id this process trusts", () => {
+    const headers = [
+      { name: "Authentication-Results", value: "gmx.net; spf=pass smtp.mailfrom=a.example; dkim=pass header.i=@a.example; dmarc=pass header.from=a.example" },
+      { name: "From", value: "a@a.example" },
+    ];
+    expect(parseAuthentication(headers).unchecked).toBe(true);
+    try {
+      setTrustedAuthservId("gmx.net");
+      expect(parseAuthentication(headers)).toMatchObject({ authservId: "gmx.net", spf: "pass", dmarc: "pass" });
+      setTrustedAuthservId(undefined);
+      expect(parseAuthentication(headers).unchecked).toBe(true);
+    } finally {
+      setTrustedAuthservId(TRUSTED_AUTHSERV_ID);
+    }
+  });
+});
+
+const msg = (id: string, subject: string, extra: string[] = [], body = "hello"): string =>
+  rawMessage([`From: Sender <s@example.com>`, `To: me@gmx.example`, `Subject: ${subject}`, `Message-ID: <${id}>`, `Date: Mon, 14 Dec 2026 10:00:00 +0000`, ...extra, "", body, ""]);
+
+function mailbox(): FakeFolder[] {
+  return [
+    {
+      name: "INBOX",
+      attrs: ["\\HasNoChildren"],
+      messages: [
+        { uid: 11, flags: [], internalDate: "14-Dec-2026 10:00:00 +0000", raw: msg("a@x", "Diffoniq 2.7", [], "find duplicates") },
+        { uid: 12, flags: ["\\Seen", "\\Flagged"], internalDate: "15-Dec-2026 10:00:00 +0000", raw: msg("b@x", "Re: Diffoniq 2.7", ["References: <a@x>"], "thanks") },
+      ],
+    },
+    { name: "Archiv", attrs: ["\\HasNoChildren", "\\Archive"], messages: [{ uid: 3, flags: ["\\Seen"], internalDate: "01-Dec-2026 10:00:00 +0000", raw: msg("c@x", "Old invoice") }] },
+    { name: "Gel&APY-scht", attrs: ["\\Trash"], messages: [{ uid: 9, flags: ["\\Seen"], internalDate: "02-Dec-2026 10:00:00 +0000", raw: msg("d@x", "Diffoniq spam") }] },
+    { name: "Belege", attrs: [], messages: [{ uid: 1, flags: ["\\Seen", "ToDo"], internalDate: "03-Dec-2026 10:00:00 +0000", raw: msg("e@x", "Beleg") }] },
+    { name: "Ordner", attrs: ["\\Noselect"], messages: [] },
+  ];
+}
+
+const account = (connector: ReturnType<typeof fakeImap>["connector"]) =>
+  new ImapMailbox(
+    { endpoint: { host: "imap.example", port: 993, user: "me@gmx.example" }, credential: async () => ({ kind: "password", secret: "pw" }) },
+    { connector, now: () => Date.parse("2026-12-21T10:00:00Z"), idleMs: 5 },
+  );
+
+describe("IMAP mailbox behind the Gmail API", () => {
+  it("maps folders and flags to Gmail labels and threads replies with their origin", async () => {
+    const fake = fakeImap({ folders: mailbox() });
+    const api = account(fake.connector).api();
+    const labels = (await api.users.labels.list({ userId: "me" })).data.labels!;
+    expect(labels.filter((l) => l.type === "user").map((l) => l.name).sort()).toEqual(["Belege", "ToDo"]);
+    const inbox = (await api.users.threads.list({ userId: "me", labelIds: ["INBOX"] })).data;
+    expect(inbox.threads).toHaveLength(1);
+    const t = (await api.users.threads.get({ userId: "me", id: inbox.threads![0].id!, format: "minimal" })).data;
+    expect(t.messages!.map((m) => m.labelIds)).toEqual([
+      ["INBOX", "UNREAD"],
+      ["INBOX", "STARRED"],
+    ]);
+    const beleg = (await api.users.messages.list({ userId: "me", q: "label:Belege" })).data.messages!;
+    expect(beleg).toHaveLength(1);
+    // Archived: in no label at all, as in Gmail.
+    const archived = (await api.users.messages.list({ userId: "me", q: "subject:invoice" })).data.messages!;
+    const full = (await api.users.threads.get({ userId: "me", id: archived[0].threadId!, format: "minimal" })).data;
+    expect(full.messages![0].labelIds).toEqual([]);
+  });
+
+  it("leaves trash out unless asked, and searches free words on the server", async () => {
+    const fake = fakeImap({ folders: mailbox() });
+    const api = account(fake.connector).api();
+    const hits = (await api.users.messages.list({ userId: "me", q: "Diffoniq" })).data;
+    expect(hits.resultSizeEstimate).toBe(2);
+    const withTrash = (await api.users.messages.list({ userId: "me", q: "Diffoniq in:trash" })).data;
+    expect(withTrash.resultSizeEstimate).toBe(1);
+    expect(fake.commands.filter((c) => c.startsWith("UID SEARCH"))).toContain('UID SEARCH TEXT "Diffoniq"');
+    // The body was not read for it.
+    expect(fake.commands.some((c) => c.includes("BODY.PEEK[]"))).toBe(false);
+  });
+
+  it("only ever examines, never selects, and peeks; one connection per Gmail object", async () => {
+    const fake = fakeImap({ folders: mailbox() });
+    const gmail = new Gmail(account(fake.connector).api());
+    const res = await gmail.search("in:inbox", 10);
+    expect(res.threads).toHaveLength(1);
+    expect(res.threads[0].webLink).toBeUndefined();
+    await gmail.getThread(res.threads[0].threadId, { full: true });
+    expect(fake.commands.some((c) => /^(SELECT|UID STORE|UID MOVE|EXPUNGE|STORE)/.test(c))).toBe(false);
+    expect(fake.commands.filter((c) => c.startsWith("UID FETCH")).every((c) => !/BODY\[/.test(c))).toBe(true);
+    expect(fake.connections()).toBe(1);
+  });
+
+  it("serves an attachment by the id the payload names", async () => {
+    const raw = rawMessage([
+      "From: s@example.com",
+      "Message-ID: <att@x>",
+      'Content-Type: multipart/mixed; boundary="b"',
+      "",
+      "--b",
+      "Content-Type: text/plain",
+      "",
+      "see attached",
+      "--b",
+      'Content-Type: application/octet-stream; name="a.bin"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      Buffer.from([1, 2, 3]).toString("base64"),
+      "--b--",
+      "",
+    ]);
+    const fake = fakeImap({ folders: [{ name: "INBOX", attrs: [], messages: [{ uid: 1, flags: [], internalDate: "14-Dec-2026 10:00:00 +0000", raw }] }] });
+    const api = account(fake.connector).api();
+    const list = (await api.users.messages.list({ userId: "me" })).data.messages!;
+    const t = (await api.users.threads.get({ userId: "me", id: list[0].threadId!, format: "full" })).data;
+    const part = t.messages![0].payload!.parts![1];
+    expect(part).toMatchObject({ filename: "a.bin", body: { attachmentId: "mwimap-1" } });
+    const a = (await api.users.messages.attachments.get({ userId: "me", messageId: list[0].id!, id: "mwimap-1" })).data;
+    expect([...Buffer.from(a.data!, "base64url")]).toEqual([1, 2, 3]);
+    // Nothing was marked read: the message was fetched with PEEK only and still has no \Seen.
+    const again = (await api.users.threads.get({ userId: "me", id: list[0].threadId!, format: "minimal" })).data;
+    expect(again.messages![0].labelIds).toContain("UNREAD");
+  });
+
+  it("refuses what IMAP has no answer for, with a message saying so", async () => {
+    const fake = fakeImap({ folders: mailbox() });
+    const api = account(fake.connector).api();
+    await expect(api.users.threads.modify({ userId: "me", id: "x", requestBody: { removeLabelIds: ["INBOX"] } })).rejects.toThrow(/not available on an IMAP mailbox/);
+    await expect(api.users.history.list({ userId: "me", startHistoryId: "1" })).rejects.toThrow(/IMAP/);
+    await expect(api.users.settings.filters.list({ userId: "me" })).rejects.toThrow(/IMAP/);
+  });
+
+  it("does not store a wrong password: the login fails before anything is written", async () => {
+    const fake = fakeImap({ folders: mailbox(), password: "right" });
+    const s = new ImapSession({ host: "imap.example", port: 993, user: "me" }, { set: "read", connector: fake.connector });
+    await expect(s.open({ kind: "password", secret: "wrong" })).rejects.toThrow(/AUTHENTICATE PLAIN: NO authentication failed/);
+    // The secret is not in the message.
+    await expect(
+      new ImapSession({ host: "imap.example", port: 993, user: "me" }, { set: "read", connector: fakeImap({ folders: [], password: "x" }).connector }).open({ kind: "password", secret: "s3cret" }),
+    ).rejects.not.toThrow(/s3cret/);
+  });
+});

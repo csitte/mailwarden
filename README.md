@@ -1054,6 +1054,32 @@ all four" is four calls whose answers the caller combines. In a setup this size 
 `get_profile` before the first action that changes anything — it names the mailbox actually on the
 other end.
 
+## IMAP mailboxes (experimental, reading only)
+
+An instance can serve an IMAP account instead of Gmail — GMX and other providers that offer IMAP
+with a password or app password. Set it up once in your own terminal:
+
+```bash
+npx mailwarden --imap-setup gmx --host imap.gmx.net --user you@gmx.net --authserv-id gmx.net
+```
+
+It asks for the password twice, logs in with it once, and only then keeps it in the OS keystore
+(the account's host and user go to `~/.mailwarden/imap.gmx.json`). Then start the server with
+`MAILWARDEN_IMAP=gmx` and `MAILWARDEN_TOOLS=read` in its environment.
+
+The read tools work as they do for Gmail. Folders and flags appear as labels: `INBOX`, the folder
+the server marks as archive as no label at all (archived, as in Gmail), trash and spam left out of a
+search unless the query names them, `UNREAD` for a message without `\Seen`, `STARRED` for
+`\Flagged`, every other folder and keyword as a user label. A message keeps its id when it moves
+between folders. `--authserv-id` names the provider's `Authentication-Results` stamp; only that
+report is read for SPF, DKIM and DMARC.
+
+Reading changes nothing: every command passes an allowlist, folders are opened with `EXAMINE` and
+messages fetched with `BODY.PEEK`, so nothing is marked read. Searching for free words runs on the
+server (`SEARCH TEXT`); a free word under `OR` or `-` makes mailwarden read the messages itself and
+is refused above 200 candidates. Not there yet: changing anything (archive, read state, trash,
+snooze), filters, drafts and `what_changed`.
+
 ## From source
 
 ```bash

@@ -62,6 +62,53 @@ async function open(): Promise<KeyStoreOpen> {
   };
 }
 
+/**
+ * A text secret by name (an IMAP password or refresh token), in the same OS keystore under the same
+ * service, entry `secret-<name>`. Loaded the same lazy way; never written to a file.
+ */
+export interface SecretStore {
+  get(name: string): Promise<string | null>;
+  set(name: string, value: string): Promise<void>;
+  delete(name: string): Promise<boolean>;
+}
+
+export type SecretStoreOpen = { ok: true; store: SecretStore } | { ok: false; reason: string };
+
+const SECRET_NAME_RE = /^[a-z0-9][a-z0-9.-]{0,63}$/;
+
+export async function openSecretStore(): Promise<SecretStoreOpen> {
+  let kr: Keyring;
+  try {
+    kr = createRequire(import.meta.url)("@napi-rs/keyring") as Keyring;
+  } catch (err) {
+    return { ok: false, reason: `no native keystore binding for ${process.platform}-${process.arch} (${message(err)})` };
+  }
+  const options = process.platform === "linux" ? { linux: { store: "secret-service" as const } } : undefined;
+  const entry = (name: string) => {
+    if (!SECRET_NAME_RE.test(name)) throw new Error(`Malformed secret name: ${JSON.stringify(name)}`);
+    return new kr.AsyncEntry(KEYSTORE_SERVICE, `secret-${name}`, options);
+  };
+  try {
+    entry("probe");
+  } catch (err) {
+    return { ok: false, reason: `no OS keystore reachable (${message(err)})` };
+  }
+  return {
+    ok: true,
+    store: {
+      async get(name) {
+        return (await entry(name).getPassword()) ?? null;
+      },
+      async set(name, value) {
+        await entry(name).setPassword(value);
+      },
+      async delete(name) {
+        return entry(name).deleteCredential();
+      },
+    },
+  };
+}
+
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
