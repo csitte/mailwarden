@@ -1065,8 +1065,9 @@ function registerReadTools(server: McpServer): void {
         "DO NOT USE: for a general inbox overview (use triage_digest — it buckets by label and age too), or for one known thread (use list_unsubscribe). " +
         "SIDE EFFECTS: none.",
       inputSchema: {
-        // Promotions is where mailing lists land; the caller can widen it.
-        query: z.string().trim().min(1).default("category:promotions"),
+        // Promotions is where mailing lists land; the caller can widen it. An IMAP mailbox has no
+        // categories, so there the default is the last year outside spam and trash.
+        query: z.string().trim().min(1).default(imapMode() ? "newer_than:1y" : "category:promotions"),
         max: z.number().int().min(1).max(100).default(100),
         topN: z.number().int().min(1).max(25).default(10),
       },

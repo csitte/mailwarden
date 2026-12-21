@@ -23,8 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mailwarden creates (`ToDo`, snooze) is a keyword, and a label that names a place moves the message:
   archive to the server's archive folder, trash to its trash folder, untrash back to the archive,
   INBOX back to the inbox. Only with `MOVE`; never copy-and-delete, never `EXPUNGE` or `\Deleted`.
-  Snooze, unsnooze and the sweep work as on Gmail. A trash folder the provider empties on its own
-  schedule keeps a message for that long, not for Gmail's 30 days.
+  Snooze, unsnooze and the sweep work as on Gmail, `--sweep` included (with `MAILWARDEN_IMAP` set). A
+  trash folder the provider empties on its own schedule keeps a message for that long, not for
+  Gmail's 30 days. `category:` is refused on an IMAP mailbox instead of matching nothing, and
+  `list_subscriptions` looks at the last year there instead of Gmail's Promotions.
 
 ### Changed
 - **The plugin's setup skill knows the guided setup.** It still sent the user through the classic

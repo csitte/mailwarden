@@ -319,6 +319,7 @@ describe("IMAP mailbox behind the Gmail API", () => {
     await expect(api.users.labels.patch({ userId: "me", id: "x", requestBody: { color: {} } })).rejects.toThrow(/not available on an IMAP mailbox/);
     await expect(api.users.history.list({ userId: "me", startHistoryId: "1" })).rejects.toThrow(/IMAP/);
     await expect(api.users.settings.filters.list({ userId: "me" })).rejects.toThrow(/IMAP/);
+    await expect(api.users.messages.list({ userId: "me", q: "category:promotions" })).rejects.toThrow(/no categories/);
   });
 
   it("does not store a wrong password: the login fails before anything is written", async () => {

@@ -407,6 +407,11 @@ export class ImapMailbox {
   private async matching(q: string | undefined, labelIds: string[] | undefined, includeSpamTrash: boolean | undefined): Promise<Msg[]> {
     const snap = await this.snapshot();
     const query = q ?? "";
+    // Gmail sorts mail into categories; an IMAP server does not, so `category:` would match nothing
+    // and an empty answer would look like a fact about the mailbox.
+    if (/(^|[\s(-])category:/i.test(query)) {
+      throw httpError(400, "An IMAP mailbox has no categories (category: is Gmail's sorting). Search by in:, from:, list: or a date instead.");
+    }
     const keepTrash = includeSpamTrash === true || asksForTrashOrSpam(query) || (labelIds ?? []).some((l) => l === "TRASH" || l === "SPAM");
     let candidates = [...snap.messages.values()].filter((m) => {
       if (!keepTrash && (m.labelIds.includes("TRASH") || m.labelIds.includes("SPAM"))) return false;

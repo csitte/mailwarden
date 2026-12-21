@@ -16,7 +16,7 @@ import {
 } from "./auth.js";
 import { Gmail } from "./gmail.js";
 import { sweepSnoozed } from "./snooze.js";
-import { enterImapMode } from "./source.js";
+import { enterImapMode, gmailClient } from "./source.js";
 import { imapAccountName, loadImapAccount, readSetupArgs, runImapSetup } from "./imap/config.js";
 import { setTrustedAuthservId } from "./authentication.js";
 import { startHttp } from "./http.js";
@@ -162,8 +162,8 @@ async function main(): Promise<void> {
   // anything reads a Google token, so such a run never opens one.
   const imapName = imapAccountName(process.env);
   if (imapName !== undefined) {
-    if (mode !== "serve" && mode !== "http") {
-      throw new CliError(`MAILWARDEN_IMAP serves an IMAP mailbox; --auth, --check, --revoke and --sweep are for Gmail. Unset MAILWARDEN_IMAP for them.`);
+    if (mode !== "serve" && mode !== "http" && mode !== "sweep") {
+      throw new CliError(`MAILWARDEN_IMAP serves an IMAP mailbox; --auth, --check and --revoke are for Gmail. Unset MAILWARDEN_IMAP for them.`);
     }
     if (accountArg !== undefined || process.env.MAILWARDEN_ACCOUNT) {
       throw new CliError("MAILWARDEN_IMAP and MAILWARDEN_ACCOUNT name two different mailboxes; set only one.");
@@ -176,6 +176,13 @@ async function main(): Promise<void> {
     const imapAccount = loadImapAccount(imapName);
     enterImapMode(imapName, imapAccount, imapTiers.has("manage"));
     setTrustedAuthservId(imapAccount.authservId);
+    if (mode === "sweep") {
+      if (!imapTiers.has("manage")) throw new CliError("--sweep moves mail back to the inbox and needs the manage tier (MAILWARDEN_TOOLS=read,manage).");
+      const res = await sweepSnoozed(await gmailClient());
+      const failNote = res.failedCount ? ` (${res.failedCount} message(s) failed — label kept)` : "";
+      console.error(`mailwarden: sweep (IMAP "${imapName}"): ${res.wokenCount} thread(s) resurfaced.${failNote}`);
+      return;
+    }
     checkServerEnv(process.env);
     if (mode === "http") {
       await startHttp(makeServer);
