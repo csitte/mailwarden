@@ -42,6 +42,18 @@ interface Folder {
   labelId?: string;
 }
 
+/** A message's fixed part, as read from one folder under one UIDVALIDITY. */
+interface Stored {
+  uid: number;
+  internalDate: number;
+  size: number;
+  headers: Header[];
+  filenames: string[];
+}
+
+/** More new UIDs than this in a folder and it is read whole again (`1:*`), not by a UID list. */
+const UID_LIST_LIMIT = 500;
+
 interface Msg {
   id: string;
   threadId: string;
@@ -206,6 +218,14 @@ export class ImapMailbox {
   private snap: Promise<Snapshot> | undefined;
   private idle: NodeJS.Timeout | undefined;
   private busy = 0;
+  /**
+   * What a folder's messages looked like when last read, by UID, for as long as the connection
+   * lives: a re-read after a change then fetches every message's flags but the headers only of
+   * messages it has not seen (moved in, arrived). Gone with the UIDVALIDITY it was read under.
+   */
+  private seen = new Map<string, { validity: string; byUid: Map<number, Stored> }>();
+  /** The tail of the queue of folder-bound command sequences, see `exclusive`. */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly account: ImapAccount,
@@ -215,7 +235,15 @@ export class ImapMailbox {
   // ---- connection ----
 
   private async conn(): Promise<ImapSession> {
-    if (this.session) return this.session;
+    if (this.session?.alive) return this.session;
+    if (this.session) {
+      // The server dropped the connection (or it timed out): the next command opens a new one,
+      // with no folder open on it yet.
+      this.session = undefined;
+      this.opening = undefined;
+      this.examined = undefined;
+      this.selected = false;
+    }
     this.opening ??= (async () => {
       const s = new ImapSession(this.account.endpoint, { set: this.opts.writable ? "write" : "read", connector: this.opts.connector });
       await s.open(await this.account.credential());
@@ -251,18 +279,91 @@ export class ImapMailbox {
     this.opening = undefined;
     this.examined = undefined;
     this.snap = undefined;
+    this.seen.clear();
     await s?.close();
   }
 
-  private async examine(s: ImapSession, f: Folder): Promise<number> {
+  /**
+   * Runs a command sequence that depends on the open folder (EXAMINE or SELECT, then FETCH,
+   * SEARCH, STORE or MOVE) with no other such sequence in between. One connection has one open
+   * folder: the search reads eight threads at once, and without this a second EXAMINE could land
+   * between the first one and its FETCH, which then asks the wrong folder for that UID. A read
+   * came back empty and the thread was dropped from the hits (seen on GMX, 21.12.2026); a STORE
+   * or MOVE would act on whichever message holds that UID in the other folder.
+   * Never call it from inside itself: the inner call would wait for the outer one forever.
+   */
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async examine(s: ImapSession, f: Folder): Promise<{ exists: number; validity: string }> {
     const res = await s.cmd(`EXAMINE ${quoted(f.wire)}`);
     this.examined = f.wire;
     this.selected = false;
+    let exists = 0;
+    let validity = "";
     for (const r of res) {
-      const m = /^\* (\d+) EXISTS/i.exec(r.segments[0]);
-      if (m) return Number(m[1]);
+      const e = /^\* (\d+) EXISTS/i.exec(r.segments[0]);
+      if (e) exists = Number(e[1]);
+      const v = /\[UIDVALIDITY (\d+)\]/i.exec(r.segments[0]);
+      if (v) validity = v[1];
     }
-    return 0;
+    return { exists, validity };
+  }
+
+  /**
+   * Every message of the open folder with its current flags. Headers, date, size and structure
+   * come from what this connection read before, when it has; only messages it has not seen are
+   * fetched whole. A server without UIDVALIDITY gets the full read every time.
+   */
+  private async readFolder(s: ImapSession, f: Folder, validity: string): Promise<{ stored: Stored; flags: string[] }[]> {
+    const flagsOf = (p: Map<string, ImapValue>) => (Array.isArray(p.get("FLAGS")) ? (p.get("FLAGS") as ImapValue[]) : []).map(asText);
+    const fullFetch = async (set: string) => {
+      const out: { stored: Stored; flags: string[] }[] = [];
+      for (const r of await s.cmd(`UID FETCH ${set} (UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER])`)) {
+        const v = parseValues(r);
+        if (v[2] !== "FETCH" || !Array.isArray(v[3])) continue;
+        const p = pairs(v[3]);
+        const head = p.get("BODY[HEADER]");
+        const date = Date.parse(asText(p.get("INTERNALDATE")).replace(/^(\d+)-(\w+)-(\d+) /, "$2 $1 $3 "));
+        out.push({
+          stored: {
+            uid: Number(asText(p.get("UID"))),
+            internalDate: Number.isFinite(date) ? date : 0,
+            size: Number(asText(p.get("RFC822.SIZE"))) || 0,
+            headers: Buffer.isBuffer(head) ? parseHeaders(head) : [],
+            filenames: filenamesFromStructure(p.get("BODYSTRUCTURE")),
+          },
+          flags: flagsOf(p),
+        });
+      }
+      return out;
+    };
+    const known = validity ? this.seen.get(f.wire) : undefined;
+    let result: { stored: Stored; flags: string[] }[];
+    if (!known || known.validity !== validity) {
+      result = await fullFetch("1:*");
+    } else {
+      const current: { uid: number; flags: string[] }[] = [];
+      for (const r of await s.cmd("UID FETCH 1:* (UID FLAGS)")) {
+        const v = parseValues(r);
+        if (v[2] !== "FETCH" || !Array.isArray(v[3])) continue;
+        const p = pairs(v[3]);
+        current.push({ uid: Number(asText(p.get("UID"))), flags: flagsOf(p) });
+      }
+      const fresh = current.filter((c) => !known.byUid.has(c.uid)).map((c) => c.uid);
+      const fetched = !fresh.length ? [] : fresh.length > UID_LIST_LIMIT ? await fullFetch("1:*") : await fullFetch(fresh.join(","));
+      const byUid = new Map(fetched.map((x) => [x.stored.uid, x.stored]));
+      result = [];
+      for (const c of current) {
+        const stored = known.byUid.get(c.uid) ?? byUid.get(c.uid);
+        if (stored) result.push({ stored, flags: c.flags });
+      }
+    }
+    if (validity) this.seen.set(f.wire, { validity, byUid: new Map(result.map((x) => [x.stored.uid, x.stored])) });
+    return result;
   }
 
   // ---- reading the mailbox ----
@@ -275,7 +376,11 @@ export class ImapMailbox {
     return this.snap;
   }
 
-  private async load(): Promise<Snapshot> {
+  private load(): Promise<Snapshot> {
+    return this.exclusive(() => this.loadNow());
+  }
+
+  private async loadNow(): Promise<Snapshot> {
     const s = await this.conn();
     const folders: Folder[] = [];
     const labels = new Map<string, LabelEntry>();
@@ -298,17 +403,13 @@ export class ImapMailbox {
     const threads = new Map<string, Msg[]>();
     const byLoc = new Map<string, Msg>();
     for (const f of folders) {
-      const exists = await this.examine(s, f);
-      if (!exists) continue;
-      const res = await s.cmd("UID FETCH 1:* (UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER])");
-      for (const r of res) {
-        const v = parseValues(r);
-        if (v[2] !== "FETCH" || !Array.isArray(v[3])) continue;
-        const p = pairs(v[3]);
-        const uid = Number(asText(p.get("UID")));
-        const head = p.get("BODY[HEADER]");
-        const headers = Buffer.isBuffer(head) ? parseHeaders(head) : [];
-        const flags = (Array.isArray(p.get("FLAGS")) ? (p.get("FLAGS") as ImapValue[]) : []).map(asText);
+      const { exists, validity } = await this.examine(s, f);
+      if (!exists) {
+        this.seen.delete(f.wire);
+        continue;
+      }
+      for (const { stored, flags } of await this.readFolder(s, f, validity)) {
+        const { uid, headers } = stored;
         const mid = firstMsgId(headerValue(headers, "Message-ID"));
         let id = hex16(mid ? `m:${mid}` : `x:${f.name}:${uid}`);
         if (messages.has(id)) id = hex16(`m:${mid}:${f.name}`);
@@ -322,17 +423,16 @@ export class ImapMailbox {
           labelIds.push(kid);
         }
         const threadId = hex16(`t:${threadRoot(headers, `${f.name}:${uid}`)}`);
-        const date = Date.parse(asText(p.get("INTERNALDATE")).replace(/^(\d+)-(\w+)-(\d+) /, "$2 $1 $3 "));
         const msg: Msg = {
           id,
           threadId,
           folder: f,
           uid,
           flags,
-          internalDate: Number.isFinite(date) ? date : 0,
-          size: Number(asText(p.get("RFC822.SIZE"))) || 0,
+          internalDate: stored.internalDate,
+          size: stored.size,
           headers,
-          filenames: filenamesFromStructure(p.get("BODYSTRUCTURE")),
+          filenames: stored.filenames,
           labelIds,
         };
         messages.set(id, msg);
@@ -345,16 +445,18 @@ export class ImapMailbox {
   }
 
   /** The raw message, read with BODY.PEEK so it stays unread. */
-  private async raw(m: Msg): Promise<Buffer> {
-    const s = await this.conn();
-    if (this.examined !== m.folder.wire) await this.examine(s, m.folder);
-    for (const r of await s.cmd(`UID FETCH ${m.uid} (UID BODY.PEEK[])`)) {
-      const v = parseValues(r);
-      if (v[2] !== "FETCH" || !Array.isArray(v[3])) continue;
-      const body = pairs(v[3]).get("BODY[]");
-      if (Buffer.isBuffer(body)) return body;
-    }
-    throw httpError(404, "Requested entity was not found.");
+  private raw(m: Msg): Promise<Buffer> {
+    return this.exclusive(async () => {
+      const s = await this.conn();
+      if (this.examined !== m.folder.wire) await this.examine(s, m.folder);
+      for (const r of await s.cmd(`UID FETCH ${m.uid} (UID BODY.PEEK[])`)) {
+        const v = parseValues(r);
+        if (v[2] !== "FETCH" || !Array.isArray(v[3])) continue;
+        const body = pairs(v[3]).get("BODY[]");
+        if (Buffer.isBuffer(body)) return body;
+      }
+      throw httpError(404, "Requested entity was not found.");
+    });
   }
 
   private async full(m: Msg): Promise<{ payload: gmail_v1.Schema$MessagePart; leaves: ParsedLeaf[] }> {
@@ -445,7 +547,11 @@ export class ImapMailbox {
   }
 
   /** The messages that contain every word, by the server's own TEXT search in each folder. */
-  private async serverTextSearch(snap: Snapshot, words: string[], folders: Set<Folder>): Promise<Set<string>> {
+  private serverTextSearch(snap: Snapshot, words: string[], folders: Set<Folder>): Promise<Set<string>> {
+    return this.exclusive(() => this.serverTextSearchNow(snap, words, folders));
+  }
+
+  private async serverTextSearchNow(snap: Snapshot, words: string[], folders: Set<Folder>): Promise<Set<string>> {
     const s = await this.conn();
     const nonSync = s.capabilities.has("LITERAL+") || s.capabilities.has("LITERAL-");
     const arg = (w: string) => {
@@ -551,26 +657,35 @@ export class ImapMailbox {
       return { m, plus, minus, target: target && target !== m.folder ? target : undefined };
     });
 
+    await this.exclusive(() => this.write(plans));
+    // What was read before no longer describes the mailbox: the next call reads it again.
+    this.snap = undefined;
+  }
+
+  private async write(plans: { m: Msg; plus: string[]; minus: string[]; target?: Folder }[]): Promise<void> {
     const s = await this.conn();
     if (plans.some((pl) => pl.target) && !s.capabilities.has("MOVE")) {
       throw httpError(400, "This IMAP server cannot MOVE; mailwarden does not copy and expunge instead, so folders stay as they are.");
     }
-    const byFolder = new Map<Folder, Plan[]>();
-    for (const pl of plans) byFolder.set(pl.m.folder, [...(byFolder.get(pl.m.folder) ?? []), pl]);
+    const byFolder = new Map<Folder, typeof plans>();
+    // A message the change leaves as it is (a sent reply when the thread is archived) does not
+    // open its folder for writing.
+    for (const pl of plans) {
+      if (!pl.plus.length && !pl.minus.length && !pl.target) continue;
+      byFolder.set(pl.m.folder, [...(byFolder.get(pl.m.folder) ?? []), pl]);
+    }
     for (const [folder, group] of byFolder) {
       await this.select(s, folder);
       for (const pl of group) {
         if (pl.plus.length) await s.cmd(`UID STORE ${pl.m.uid} +FLAGS.SILENT (${pl.plus.join(" ")})`);
         if (pl.minus.length) await s.cmd(`UID STORE ${pl.m.uid} -FLAGS.SILENT (${pl.minus.join(" ")})`);
       }
-      const targets = new Map<Folder, Plan[]>();
+      const targets = new Map<Folder, typeof plans>();
       for (const pl of group) if (pl.target) targets.set(pl.target, [...(targets.get(pl.target) ?? []), pl]);
       for (const [target, moving] of targets) {
         await s.cmd(`UID MOVE ${moving.map((pl) => pl.m.uid).join(",")} ${quoted(target.wire)}`);
       }
     }
-    // What was read before no longer describes the mailbox: the next call reads it again.
-    this.snap = undefined;
   }
 
   /** The object the `Gmail` class takes in place of googleapis' client. */

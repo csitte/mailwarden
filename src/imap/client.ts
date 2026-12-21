@@ -25,6 +25,8 @@ export class ImapCommandError extends Error {
   }
 }
 
+const netError = (message: string, code: string): Error => Object.assign(new Error(message), { code });
+
 /** Opens the byte stream; tests hand in an in-memory one. */
 export type Connector = (endpoint: ImapEndpoint) => Duplex;
 
@@ -63,6 +65,11 @@ export class ImapSession {
   private closed = false;
   capabilities = new Set<string>();
 
+  /** False once the connection failed or was closed; a new one has to be opened then. */
+  get alive(): boolean {
+    return !this.closed && !!this.sock;
+  }
+
   constructor(
     private readonly endpoint: ImapEndpoint,
     private readonly opts: ImapSessionOptions,
@@ -73,9 +80,10 @@ export class ImapSession {
     const sock = (this.opts.connector ?? tlsConnector)(this.endpoint);
     this.sock = sock;
     (sock as Duplex & { setTimeout?: (ms: number) => void }).setTimeout?.(this.opts.timeoutMs ?? 30_000);
-    sock.on("timeout", () => this.fail(new Error(`IMAP ${this.endpoint.host}: no answer for ${(this.opts.timeoutMs ?? 30_000) / 1000} s`)));
+    // Transport failures carry the code a socket error would, so the caller retries them as one.
+    sock.on("timeout", () => this.fail(netError(`IMAP ${this.endpoint.host}: no answer for ${(this.opts.timeoutMs ?? 30_000) / 1000} s`, "ETIMEDOUT")));
     sock.on("error", (e: Error) => this.fail(e));
-    sock.on("close", () => this.fail(new Error(`IMAP ${this.endpoint.host}: connection closed`)));
+    sock.on("close", () => this.fail(netError(`IMAP ${this.endpoint.host}: connection closed`, "ECONNRESET")));
     sock.on("data", (d: Buffer) => this.onData(d));
     const hello = await new Promise<RawResponse>((resolve, reject) => (this.greeting = { resolve, reject }));
     const text = responseText(hello);
@@ -118,7 +126,7 @@ export class ImapSession {
     } catch (e) {
       return Promise.reject(e);
     }
-    if (this.closed || !this.sock) return Promise.reject(new Error("IMAP connection is closed"));
+    if (this.closed || !this.sock) return Promise.reject(netError("IMAP connection is closed", "ECONNRESET"));
     const tag = `M${++this.n}`;
     return new Promise((resolve, reject) => {
       this.waiters.push({ tag, shown: shown ?? command.split(" ").slice(0, 3).join(" "), untagged: [], resolve, reject });

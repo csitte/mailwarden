@@ -339,6 +339,53 @@ const writable = (connector: ReturnType<typeof fakeImap>["connector"]) =>
     { connector, now: () => Date.parse("2026-12-21T10:00:00Z"), idleMs: 5, writable: true },
   );
 
+describe("IMAP mailbox, one open folder per connection", () => {
+  // The same UID in two folders: a FETCH sent while the other folder is open reads the other mail.
+  const twins = (): FakeFolder[] => [
+    { name: "INBOX", attrs: [], messages: [{ uid: 7, flags: [], internalDate: "14-Dec-2026 10:00:00 +0000", raw: msg("in@x", "Inbox mail", [], "inbox body") }] },
+    { name: "Archiv", attrs: ["\\Archive"], messages: [{ uid: 7, flags: ["\\Seen"], internalDate: "13-Dec-2026 10:00:00 +0000", raw: msg("ar@x", "Archived mail", [], "archive body") }] },
+  ];
+
+  it("reads messages of two folders in parallel without crossing them", async () => {
+    const fake = fakeImap({ folders: twins() });
+    const api = account(fake.connector).api();
+    const ids = (await api.users.messages.list({ userId: "me" })).data.messages!.map((m) => m.id!);
+    expect(ids).toHaveLength(2);
+    const got = await Promise.all(ids.map((id) => api.users.messages.get({ userId: "me", id, format: "full" })));
+    // Each answer carries the message its id names: the two ids, two different mails.
+    expect(got.map((g) => g.data.snippet).sort()).toEqual(["archive body", "inbox body"]);
+  });
+
+  it("keeps every hit of a search whose threads sit in different folders", async () => {
+    const fake = fakeImap({ folders: twins() });
+    const res = await new Gmail(account(fake.connector).api()).search("Mail OR mail", 10);
+    expect(res.threads.map((t) => t.subject).sort()).toEqual(["Archived mail", "Inbox mail"]);
+    expect(res.threads.find((t) => t.subject === "Inbox mail")!.snippet).toBe("inbox body");
+  });
+});
+
+describe("IMAP mailbox, a dropped connection", () => {
+  it("opens a new connection and the call is retried, with the folder opened again", async () => {
+    // The first body fetch fills the list's snippet; the second is the thread read, and drops.
+    let bodies = 0;
+    const fake = fakeImap({ folders: mailbox(), dropOn: (c, n) => n === 1 && c.includes("BODY.PEEK[]") && ++bodies === 2 });
+    // A long idle time: the idle close would otherwise open a fresh connection on its own and
+    // hide whether a dead one is noticed.
+    const box = new ImapMailbox(
+      { endpoint: { host: "imap.example", port: 993, user: "me@gmx.example" }, credential: async () => ({ kind: "password", secret: "pw" }) },
+      { connector: fake.connector, now: () => Date.parse("2026-12-21T10:00:00Z"), idleMs: 60_000 },
+    );
+    const gmail = new Gmail(box.api());
+    const hits = await gmail.search("subject:invoice", 5).finally(() => box.close());
+    expect(hits.threads.map((t) => t.subject)).toEqual(["Old invoice"]);
+    expect(hits.threads[0].attachmentCount ?? 0).toBe(0);
+    expect(fake.connections()).toBe(2);
+    // On the new connection the folder is opened before the fetch, not assumed open.
+    const second = fake.commands.slice(fake.commands.lastIndexOf("CAPABILITY"));
+    expect(second.findIndex((c) => c.startsWith("EXAMINE"))).toBeLessThan(second.findIndex((c) => c.includes("BODY.PEEK[]")));
+  });
+});
+
 describe("IMAP mailbox, changing it", () => {
   const where = (folders: FakeFolder[], subject: string) => {
     for (const f of folders) for (const m of f.messages) if (m.raw.includes(`Subject: ${subject}\r\n`)) return { folder: f.name, flags: m.flags };
@@ -360,6 +407,36 @@ describe("IMAP mailbox, changing it", () => {
     expect(where(folders, "Diffoniq 2.7")!.folder).toBe("INBOX");
     const after = (await api.users.threads.get({ userId: "me", id: tid, format: "minimal" })).data.messages!.map((m) => m.id);
     expect(after).toEqual(before);
+  });
+
+  it("re-reads after a change by flags, and fetches headers only for the messages that moved", async () => {
+    const folders = mailbox();
+    const fake = fakeImap({ folders });
+    const api = writable(fake.connector).api();
+    const tid = await threadOf(api, "subject:\"Diffoniq 2.7\" -subject:Re");
+    const full = () => fake.commands.filter((c) => c.includes("BODY.PEEK[HEADER]"));
+    const firstRead = full().length;
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { removeLabelIds: ["INBOX"] } });
+    const t = (await api.users.threads.get({ userId: "me", id: tid, format: "minimal" })).data;
+    // The read-back is the server's answer, not a guess: archived, and the read state as it was.
+    expect(t.messages!.map((m) => m.labelIds)).toEqual([["UNREAD"], ["STARRED"]]);
+    expect(fake.commands).toContain("UID FETCH 1:* (UID FLAGS)");
+    // The two moved messages got new UIDs in the archive; nothing else was fetched whole again.
+    const reread = full().slice(firstRead);
+    expect(reread).toHaveLength(1);
+    expect(reread[0]).toMatch(/^UID FETCH \d+,\d+ \(/);
+  });
+
+  it("reads a folder whole again when its UIDVALIDITY changed", async () => {
+    const folders = mailbox();
+    let validity = 1;
+    const fake = fakeImap({ folders, uidValidity: () => validity });
+    const api = writable(fake.connector).api();
+    const tid = await threadOf(api, "subject:\"Diffoniq 2.7\" -subject:Re");
+    validity = 2;
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { removeLabelIds: ["UNREAD"] } });
+    await api.users.threads.get({ userId: "me", id: tid, format: "minimal" });
+    expect(fake.commands.filter((c) => c.startsWith("UID FETCH 1:* (UID FLAGS INTERNALDATE")).length).toBeGreaterThan(folders.filter((f) => f.messages.length).length);
   });
 
   it("marks read and starred with flags and leaves the message where it is", async () => {

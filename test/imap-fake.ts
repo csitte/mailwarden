@@ -24,6 +24,10 @@ export interface FakeServerOptions {
   folders: FakeFolder[];
   password?: string;
   capabilities?: string;
+  /** Drops the connection, unanswered, when a command matches (once per connection). */
+  dropOn?: (command: string, connection: number) => boolean;
+  /** The UIDVALIDITY EXAMINE reports; default 1. */
+  uidValidity?: () => number;
   /** Answers `UID SEARCH` in a folder; default: substring of the raw message, case-insensitive. */
   search?: (folder: FakeFolder, words: string[]) => number[];
 }
@@ -33,7 +37,7 @@ export function fakeImap(opts: FakeServerOptions): { connector: Connector; comma
   let connections = 0;
   const caps = opts.capabilities ?? "IMAP4rev1 SASL-IR AUTH=PLAIN LITERAL- SPECIAL-USE MOVE UIDPLUS";
   const connector: Connector = () => {
-    connections++;
+    const connection = ++connections;
     let selected: FakeFolder | undefined;
     let pending = "";
     const duplex: Duplex = new Duplex({
@@ -65,6 +69,10 @@ export function fakeImap(opts: FakeServerOptions): { connector: Connector; comma
       const tag = line.slice(0, sp);
       const cmd = line.slice(sp + 1);
       commands.push(cmd);
+      if (opts.dropOn?.(cmd, connection)) {
+        duplex.destroy();
+        return;
+      }
       const ok = (extra = "") => send(`${tag} OK ${extra}done\r\n`);
       if (cmd === "CAPABILITY") {
         send(`* CAPABILITY ${caps}\r\n`);
@@ -87,7 +95,7 @@ export function fakeImap(opts: FakeServerOptions): { connector: Connector; comma
         const name = JSON.parse(cmd.slice(8));
         selected = opts.folders.find((f) => f.name === name);
         if (!selected) return send(`${tag} NO no such folder\r\n`);
-        send(`* ${selected.messages.length} EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n`);
+        send(`* ${selected.messages.length} EXISTS\r\n* OK [UIDVALIDITY ${opts.uidValidity?.() ?? 1}] ok\r\n`);
         return send(`${tag} OK [READ-ONLY] EXAMINE done\r\n`);
       }
       if (cmd.startsWith("SELECT ")) {
