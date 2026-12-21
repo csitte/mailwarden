@@ -11,14 +11,14 @@ import { defaultUnsubscribeDeps, type UnsubscribeDeps } from "./unsubscribe.js";
 import { ImapMailbox, type ImapAccount } from "./imap/mailbox.js";
 
 let demo: DemoMailbox | undefined;
-let imap: { name: string; account: ImapAccount } | undefined;
+let imap: { name: string; account: ImapAccount; writable: boolean } | undefined;
 
 /**
  * Serve the IMAP account `name` from now on (`MAILWARDEN_IMAP`). Set once at startup, before any
  * call, and never turned back: a run that serves an IMAP mailbox never opens a Google token.
  */
-export function enterImapMode(name: string, account: ImapAccount): void {
-  imap = { name, account };
+export function enterImapMode(name: string, account: ImapAccount, writable: boolean): void {
+  imap = { name, account, writable };
 }
 
 /** The IMAP account this process serves, or `undefined` when it serves Gmail or the demo. */
@@ -41,7 +41,7 @@ export function demoMode(): boolean {
 export async function gmailClient(): Promise<Gmail> {
   if (demo) return new Gmail(demo.api());
   // One connection per call, opened on the first request and closed after the last: live, no cache.
-  if (imap) return new Gmail(new ImapMailbox(imap.account).api());
+  if (imap) return new Gmail(new ImapMailbox(imap.account, { writable: imap.writable }).api());
   return new Gmail(await getAuth(false));
 }
 

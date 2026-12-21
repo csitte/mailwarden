@@ -1054,7 +1054,7 @@ all four" is four calls whose answers the caller combines. In a setup this size 
 `get_profile` before the first action that changes anything — it names the mailbox actually on the
 other end.
 
-## IMAP mailboxes (experimental, reading only)
+## IMAP mailboxes (experimental)
 
 An instance can serve an IMAP account instead of Gmail — GMX and other providers that offer IMAP
 with a password or app password. Set it up once in your own terminal:
@@ -1065,7 +1065,8 @@ npx mailwarden --imap-setup gmx --host imap.gmx.net --user you@gmx.net --authser
 
 It asks for the password twice, logs in with it once, and only then keeps it in the OS keystore
 (the account's host and user go to `~/.mailwarden/imap.gmx.json`). Then start the server with
-`MAILWARDEN_IMAP=gmx` and `MAILWARDEN_TOOLS=read` in its environment.
+`MAILWARDEN_IMAP=gmx` and `MAILWARDEN_TOOLS=read` (or `read,manage` to let it change the
+mailbox) in its environment.
 
 The read tools work as they do for Gmail. Folders and flags appear as labels: `INBOX`, the folder
 the server marks as archive as no label at all (archived, as in Gmail), trash and spam left out of a
@@ -1077,8 +1078,18 @@ report is read for SPF, DKIM and DMARC.
 Reading changes nothing: every command passes an allowlist, folders are opened with `EXAMINE` and
 messages fetched with `BODY.PEEK`, so nothing is marked read. Searching for free words runs on the
 server (`SEARCH TEXT`); a free word under `OR` or `-` makes mailwarden read the messages itself and
-is refused above 200 candidates. Not there yet: changing anything (archive, read state, trash,
-snooze), filters, drafts and `what_changed`.
+is refused above 200 candidates.
+
+With `manage`, the label tools change the mailbox the IMAP way. Read state and stars are the flags
+`\Seen` and `\Flagged`; a label mailwarden creates (`ToDo`, the snooze labels) is a keyword, so the
+message stays where it is, as with a Gmail label. A label that names a place moves the message:
+`archive` moves it to the archive folder, `trash` to the trash folder, `untrash` back to the
+archive (as Gmail does), adding `INBOX` or a folder's label moves it there. Only a server that
+offers `MOVE` is changed this way; mailwarden never falls back to copying and deleting, never sends
+`EXPUNGE` and never sets `\Deleted`. One thing differs from Gmail: many providers empty the trash
+folder on their own schedule (GMX lets you set it per folder), so a message in the trash is
+recoverable for that long, not for Gmail's 30 days. Not there: filters, drafts, label colors,
+`what_changed` and `undo_since`.
 
 ## From source
 

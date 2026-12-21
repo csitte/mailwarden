@@ -90,6 +90,36 @@ export function fakeImap(opts: FakeServerOptions): { connector: Connector; comma
         send(`* ${selected.messages.length} EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n`);
         return send(`${tag} OK [READ-ONLY] EXAMINE done\r\n`);
       }
+      if (cmd.startsWith("SELECT ")) {
+        const name = JSON.parse(cmd.slice(7));
+        selected = opts.folders.find((f) => f.name === name);
+        if (!selected) return send(`${tag} NO no such folder\r\n`);
+        send(`* ${selected.messages.length} EXISTS\r\n* OK [PERMANENTFLAGS (\\Seen \\Flagged \\Deleted \\*)] ok\r\n`);
+        return send(`${tag} OK [READ-WRITE] SELECT done\r\n`);
+      }
+      if (cmd.startsWith("UID STORE ")) {
+        const m = /^UID STORE (\S+) ([+-])FLAGS\.SILENT \(([^)]*)\)$/.exec(cmd)!;
+        const flags = m[3].split(" ").filter(Boolean);
+        for (const msg of selected!.messages.filter((x) => m[1].split(",").map(Number).includes(x.uid))) {
+          if (m[2] === "+") for (const f of flags) if (!msg.flags.some((x) => x.toLowerCase() === f.toLowerCase())) msg.flags.push(f);
+          if (m[2] === "-") msg.flags = msg.flags.filter((x) => !flags.some((f) => f.toLowerCase() === x.toLowerCase()));
+        }
+        return ok();
+      }
+      if (cmd.startsWith("UID MOVE ")) {
+        const m = /^UID MOVE (\S+) "(.*)"$/.exec(cmd)!;
+        const target = opts.folders.find((f) => f.name === m[2]);
+        if (!target) return send(`${tag} NO [TRYCREATE] no such folder\r\n`);
+        for (const uid of m[1].split(",").map(Number)) {
+          const i = selected!.messages.findIndex((x) => x.uid === uid);
+          if (i < 0) continue;
+          const [msg] = selected!.messages.splice(i, 1);
+          const newUid = Math.max(0, ...target.messages.map((x) => x.uid)) + 1;
+          target.messages.push({ ...msg, uid: newUid });
+          send(`* OK [COPYUID 1 ${uid} ${newUid}] moved\r\n* ${i + 1} EXPUNGE\r\n`);
+        }
+        return ok();
+      }
       if (cmd.startsWith("UID SEARCH ")) {
         const words = [...cmd.matchAll(/TEXT "((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
         const uids = opts.search

@@ -168,12 +168,13 @@ async function main(): Promise<void> {
     if (accountArg !== undefined || process.env.MAILWARDEN_ACCOUNT) {
       throw new CliError("MAILWARDEN_IMAP and MAILWARDEN_ACCOUNT name two different mailboxes; set only one.");
     }
-    const unsupportedTiers = [...resolveEnabledTiers(process.env)].filter((t) => t !== "read");
+    const imapTiers = resolveEnabledTiers(process.env);
+    const unsupportedTiers = [...imapTiers].filter((t) => t !== "read" && t !== "manage");
     if (unsupportedTiers.length) {
-      throw new CliError(`An IMAP mailbox offers only the read tier so far; remove ${unsupportedTiers.join(", ")} from MAILWARDEN_TOOLS (MAILWARDEN_TOOLS=read).`);
+      throw new CliError(`An IMAP mailbox offers the read and manage tiers; remove ${unsupportedTiers.join(", ")} from MAILWARDEN_TOOLS (for example MAILWARDEN_TOOLS=read,manage).`);
     }
     const imapAccount = loadImapAccount(imapName);
-    enterImapMode(imapName, imapAccount);
+    enterImapMode(imapName, imapAccount, imapTiers.has("manage"));
     setTrustedAuthservId(imapAccount.authservId);
     checkServerEnv(process.env);
     if (mode === "http") {
@@ -181,7 +182,7 @@ async function main(): Promise<void> {
       return;
     }
     serveOnStdio();
-    console.error(`mailwarden MCP server running on stdio — IMAP account "${imapName}", read-only.`);
+    console.error(`mailwarden MCP server running on stdio — IMAP account "${imapName}"${imapTiers.has("manage") ? "" : ", read-only"}.`);
     return;
   }
 

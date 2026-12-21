@@ -18,7 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command passes an allowlist: folders are opened with EXAMINE and messages fetched with BODY.PEEK,
   so nothing is marked read; EXPUNGE, DELETE and the `\Deleted` flag are never sent. SPF, DKIM and
   DMARC are read from the provider's own report when the account names its authserv-id
-  (`--authserv-id gmx.net`). Changing a mailbox (archive, read state, trash) comes later.
+  (`--authserv-id gmx.net`).
+- **IMAP mailboxes can be changed with the `manage` tier.** Read state and stars are flags, a label
+  mailwarden creates (`ToDo`, snooze) is a keyword, and a label that names a place moves the message:
+  archive to the server's archive folder, trash to its trash folder, untrash back to the archive,
+  INBOX back to the inbox. Only with `MOVE`; never copy-and-delete, never `EXPUNGE` or `\Deleted`.
+  Snooze, unsnooze and the sweep work as on Gmail. A trash folder the provider empties on its own
+  schedule keeps a message for that long, not for Gmail's 30 days.
 
 ### Changed
 - **The plugin's setup skill knows the guided setup.** It still sent the user through the classic

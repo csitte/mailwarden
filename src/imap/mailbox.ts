@@ -58,13 +58,23 @@ interface Msg {
   text?: string;
 }
 
+interface LabelEntry {
+  id: string;
+  name: string;
+  type: "system" | "user";
+  /** A user label that is an IMAP keyword (a flag), not a folder. */
+  keyword?: string;
+  /** A user label that is a folder. */
+  folder?: Folder;
+}
+
 interface Snapshot {
   folders: Folder[];
   /** Messages by folder and UID, for what a server-side SEARCH answers. */
   byLoc: Map<string, Msg>;
   messages: Map<string, Msg>;
   threads: Map<string, Msg[]>;
-  labels: Map<string, { id: string; name: string; type: "system" | "user" }>;
+  labels: Map<string, LabelEntry>;
 }
 
 const SYSTEM_LABELS = ["INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "UNREAD", "STARRED"];
@@ -80,6 +90,19 @@ const unsupported = (what: string) =>
 
 const hex16 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
 const firstMsgId = (v: string) => /<[^>]+>/.exec(v)?.[0].toLowerCase();
+
+/** Keywords a server or mail program sets for itself, which are not labels anyone gave. */
+const SYSTEM_KEYWORDS = new Set(["$notjunk", "$junk", "$forwarded", "$mdnsent", "$phishing", "nonjunk", "junk", "$submitpending", "$submitted"]);
+const isLabelKeyword = (flag: string) => !flag.startsWith("\\") && !SYSTEM_KEYWORDS.has(flag.toLowerCase());
+const keywordLabelId = (k: string) => `Label_K${hex16(`keyword:${k.toLowerCase()}`)}`;
+
+/**
+ * Whether a label name can be an IMAP keyword: an atom, so no space, parenthesis, brace, quote,
+ * backslash, percent, asterisk or bracket, and not a system flag. Pure; exported for tests.
+ */
+export function validKeyword(name: string): boolean {
+  return /^[\x21-\x7e]+$/.test(name) && !/[(){}"\\%*\]]/.test(name) && !name.startsWith("\\") && name.length <= 100;
+}
 
 /** Which role a LIST line's attributes and name give a folder. Pure; exported for tests. */
 export function folderRole(attrs: readonly string[], name: string): Role | "skip" {
@@ -167,12 +190,19 @@ export interface ImapMailboxOptions {
   now?: () => number;
   /** Milliseconds a connection stays open after the last call; the next call reuses it. */
   idleMs?: number;
+  /**
+   * Whether label changes may be written (the `manage` tier). Without it the connection carries
+   * only the read commands, and a change is refused before anything is sent.
+   */
+  writable?: boolean;
 }
 
 export class ImapMailbox {
   private session: ImapSession | undefined;
   private opening: Promise<ImapSession> | undefined;
   private examined: string | undefined;
+  /** Whether the open folder was opened with SELECT (writable) rather than EXAMINE. */
+  private selected = false;
   private snap: Promise<Snapshot> | undefined;
   private idle: NodeJS.Timeout | undefined;
   private busy = 0;
@@ -187,7 +217,7 @@ export class ImapMailbox {
   private async conn(): Promise<ImapSession> {
     if (this.session) return this.session;
     this.opening ??= (async () => {
-      const s = new ImapSession(this.account.endpoint, { set: "read", connector: this.opts.connector });
+      const s = new ImapSession(this.account.endpoint, { set: this.opts.writable ? "write" : "read", connector: this.opts.connector });
       await s.open(await this.account.credential());
       this.session = s;
       return s;
@@ -227,6 +257,7 @@ export class ImapMailbox {
   private async examine(s: ImapSession, f: Folder): Promise<number> {
     const res = await s.cmd(`EXAMINE ${quoted(f.wire)}`);
     this.examined = f.wire;
+    this.selected = false;
     for (const r of res) {
       const m = /^\* (\d+) EXISTS/i.exec(r.segments[0]);
       if (m) return Number(m[1]);
@@ -247,7 +278,7 @@ export class ImapMailbox {
   private async load(): Promise<Snapshot> {
     const s = await this.conn();
     const folders: Folder[] = [];
-    const labels = new Map<string, { id: string; name: string; type: "system" | "user" }>();
+    const labels = new Map<string, LabelEntry>();
     for (const id of SYSTEM_LABELS) labels.set(id, { id, name: id, type: "system" });
     for (const r of await s.cmd(`LIST "" "*"`)) {
       const v = parseValues(r);
@@ -258,8 +289,9 @@ export class ImapMailbox {
       const role = folderRole(v[2].map(asText), wire);
       if (role === "skip") continue;
       const labelId = ROLE_LABEL[role] ?? (role === "user" ? `Label_F${hex16(`folder:${name}`)}` : undefined);
-      if (role === "user" && labelId) labels.set(labelId, { id: labelId, name, type: "user" });
-      folders.push({ wire, name, role, labelId });
+      const folder: Folder = { wire, name, role, labelId };
+      if (role === "user" && labelId) labels.set(labelId, { id: labelId, name, type: "user", folder });
+      folders.push(folder);
     }
 
     const messages = new Map<string, Msg>();
@@ -284,9 +316,9 @@ export class ImapMailbox {
         if (f.labelId) labelIds.push(f.labelId);
         if (!flags.some((x) => x.toLowerCase() === "\\seen") && f.role !== "sent" && f.role !== "drafts") labelIds.push("UNREAD");
         if (flags.some((x) => x.toLowerCase() === "\\flagged")) labelIds.push("STARRED");
-        for (const k of flags.filter((x) => !x.startsWith("\\") && x !== "$NotJunk" && x !== "$Junk")) {
-          const kid = `Label_K${hex16(`keyword:${k}`)}`;
-          labels.set(kid, { id: kid, name: k, type: "user" });
+        for (const k of flags.filter(isLabelKeyword)) {
+          const kid = keywordLabelId(k);
+          labels.set(kid, { id: kid, name: k, type: "user", keyword: k });
           labelIds.push(kid);
         }
         const threadId = hex16(`t:${threadRoot(headers, `${f.name}:${uid}`)}`);
@@ -455,6 +487,87 @@ export class ImapMailbox {
     return { ...base, snippet: m.snippet ?? "", payload };
   }
 
+  // ---- writing ----
+
+  private async select(s: ImapSession, f: Folder): Promise<void> {
+    if (this.examined === f.wire && this.selected) return;
+    await s.cmd(`SELECT ${quoted(f.wire)}`);
+    this.examined = f.wire;
+    this.selected = true;
+  }
+
+  /**
+   * Gmail's label change, done the IMAP way: flags and keywords with STORE, folder labels with a
+   * MOVE (a message is in exactly one folder). What Gmail does with a label that names a place:
+   * adding TRASH or SPAM moves there (and drops INBOX, as Gmail does); adding INBOX or a folder
+   * label moves there; taking off INBOX, TRASH or the current folder's label moves to the archive
+   * folder. Never EXPUNGE, never `\Deleted`: a MOVE is the server's own copy-and-remove, and
+   * nothing leaves the mailbox.
+   */
+  private async modify(msgs: Msg[], add: string[], remove: string[]): Promise<void> {
+    if (!this.opts.writable) {
+      throw httpError(403, "This IMAP mailbox is served read-only: add `manage` to MAILWARDEN_TOOLS to change it.");
+    }
+    const snap = await this.snapshot();
+    for (const id of [...add, ...remove]) if (!snap.labels.has(id)) throw httpError(400, `Invalid label: ${id}`);
+    const folderOf = (role: Role) => snap.folders.find((f) => f.role === role);
+    const placeLabels = (ids: string[]) => ids.filter((id) => ["INBOX", "TRASH", "SPAM", "SENT", "DRAFT"].includes(id) || snap.labels.get(id)?.folder);
+    const addPlaces = placeLabels(add);
+    if (addPlaces.some((id) => id === "SENT" || id === "DRAFT")) throw httpError(400, "SENT and DRAFT cannot be added to a message on an IMAP mailbox.");
+    // Gmail's order of precedence for a request that names several places.
+    const wanted = addPlaces.includes("TRASH") ? "TRASH" : addPlaces.includes("SPAM") ? "SPAM" : addPlaces.includes("INBOX") ? "INBOX" : addPlaces[0];
+    if (addPlaces.filter((id) => id !== "INBOX" && id !== "TRASH" && id !== "SPAM").length > 1) {
+      throw httpError(400, "A message on an IMAP mailbox is in one folder; this request adds two folder labels.");
+    }
+    const placeFolder = (id: string): Folder | undefined =>
+      id === "INBOX" ? folderOf("inbox") : id === "TRASH" ? folderOf("trash") : id === "SPAM" ? folderOf("spam") : snap.labels.get(id)?.folder;
+
+    type Plan = { m: Msg; plus: string[]; minus: string[]; target?: Folder };
+    const plans: Plan[] = msgs.map((m) => {
+      const plus: string[] = [];
+      const minus: string[] = [];
+      for (const id of add) {
+        if (id === "UNREAD") minus.push("\\Seen");
+        else if (id === "STARRED") plus.push("\\Flagged");
+        else if (snap.labels.get(id)?.keyword) plus.push(snap.labels.get(id)!.keyword!);
+      }
+      for (const id of remove) {
+        if (id === "UNREAD") plus.push("\\Seen");
+        else if (id === "STARRED") minus.push("\\Flagged");
+        else if (snap.labels.get(id)?.keyword) minus.push(snap.labels.get(id)!.keyword!);
+      }
+      let target: Folder | undefined;
+      if (wanted) target = placeFolder(wanted);
+      else if (remove.some((id) => id === m.folder.labelId && m.folder.role !== "sent" && m.folder.role !== "drafts")) target = folderOf("archive");
+      if (wanted && !target) throw httpError(400, `This IMAP server has no folder for ${wanted}.`);
+      if (!wanted && remove.includes(m.folder.labelId ?? "") && !target && m.folder.role !== "sent" && m.folder.role !== "drafts") {
+        throw httpError(400, "This IMAP server marks no folder as the archive (\\Archive), so a message cannot leave its folder without going somewhere else.");
+      }
+      return { m, plus, minus, target: target && target !== m.folder ? target : undefined };
+    });
+
+    const s = await this.conn();
+    if (plans.some((pl) => pl.target) && !s.capabilities.has("MOVE")) {
+      throw httpError(400, "This IMAP server cannot MOVE; mailwarden does not copy and expunge instead, so folders stay as they are.");
+    }
+    const byFolder = new Map<Folder, Plan[]>();
+    for (const pl of plans) byFolder.set(pl.m.folder, [...(byFolder.get(pl.m.folder) ?? []), pl]);
+    for (const [folder, group] of byFolder) {
+      await this.select(s, folder);
+      for (const pl of group) {
+        if (pl.plus.length) await s.cmd(`UID STORE ${pl.m.uid} +FLAGS.SILENT (${pl.plus.join(" ")})`);
+        if (pl.minus.length) await s.cmd(`UID STORE ${pl.m.uid} -FLAGS.SILENT (${pl.minus.join(" ")})`);
+      }
+      const targets = new Map<Folder, Plan[]>();
+      for (const pl of group) if (pl.target) targets.set(pl.target, [...(targets.get(pl.target) ?? []), pl]);
+      for (const [target, moving] of targets) {
+        await s.cmd(`UID MOVE ${moving.map((pl) => pl.m.uid).join(",")} ${quoted(target.wire)}`);
+      }
+    }
+    // What was read before no longer describes the mailbox: the next call reads it again.
+    this.snap = undefined;
+  }
+
   /** The object the `Gmail` class takes in place of googleapis' client. */
   api(): gmail_v1.Gmail {
     const ok = <T>(data: T) => ({ data, status: 200 });
@@ -500,7 +613,12 @@ export class ImapMailbox {
           for (const m of list) messages.push(await this.apiMessage(m, p.format ?? "full", p.metadataHeaders ?? undefined));
           return ok({ id: p.id, historyId: "1", messages });
         },
-        modify: () => unsupported("Changing labels"),
+        modify: async (p: gmail_v1.Params$Resource$Users$Threads$Modify) => {
+          const list = await thread(p.id!);
+          await this.modify(list, p.requestBody?.addLabelIds ?? [], p.requestBody?.removeLabelIds ?? []);
+          const after = (await this.snapshot()).threads.get(p.id!) ?? [];
+          return ok({ id: p.id, messages: await Promise.all(after.map((m) => this.apiMessage(m, "minimal"))) });
+        },
       },
       messages: {
         list: async (p: gmail_v1.Params$Resource$Users$Messages$List) => {
@@ -514,7 +632,14 @@ export class ImapMailbox {
           if (!m) throw httpError(404, "Requested entity was not found.");
           return ok(await this.apiMessage(m, p.format ?? "full", p.metadataHeaders ?? undefined));
         },
-        batchModify: () => unsupported("Changing labels"),
+        batchModify: async (p: gmail_v1.Params$Resource$Users$Messages$Batchmodify) => {
+          const ids = p.requestBody?.ids ?? [];
+          if (ids.length > 1000) throw httpError(400, "Too many ids: at most 1000 per request");
+          const snap = await this.snapshot();
+          const msgs = ids.map((id) => snap.messages.get(id)).filter((m): m is Msg => m !== undefined);
+          await this.modify(msgs, p.requestBody?.addLabelIds ?? [], p.requestBody?.removeLabelIds ?? []);
+          return ok("");
+        },
         attachments: {
           get: async (p: gmail_v1.Params$Resource$Users$Messages$Attachments$Get) => {
             const m = (await this.snapshot()).messages.get(p.messageId!);
@@ -529,9 +654,30 @@ export class ImapMailbox {
       },
       labels: {
         list: async () => ok({ labels: [...(await this.snapshot()).labels.values()].map((l) => ({ ...l })) }),
-        create: () => unsupported("Creating labels"),
+        // A new label is a keyword: a mark on the message that leaves it where it is, as a Gmail
+        // label does. It exists on the server once a message carries it.
+        create: async (p: gmail_v1.Params$Resource$Users$Labels$Create) => {
+          if (!this.opts.writable) throw httpError(403, "This IMAP mailbox is served read-only: add `manage` to MAILWARDEN_TOOLS to change it.");
+          const name = p.requestBody?.name ?? "";
+          if (!validKeyword(name)) {
+            throw httpError(400, `"${name}" cannot be an IMAP keyword: use letters, digits and - _ . / only, no spaces.`);
+          }
+          const snap = await this.snapshot();
+          if ([...snap.labels.values()].some((l) => l.name.toLowerCase() === name.toLowerCase())) throw httpError(409, "Label name exists or conflicts");
+          const entry: LabelEntry = { id: keywordLabelId(name), name, type: "user", keyword: name };
+          snap.labels.set(entry.id, entry);
+          return ok({ id: entry.id, name, type: "user" });
+        },
         patch: () => unsupported("Label colors"),
-        delete: () => unsupported("Deleting labels"),
+        delete: async (p: gmail_v1.Params$Resource$Users$Labels$Delete) => {
+          const snap = await this.snapshot();
+          const l = snap.labels.get(p.id!);
+          if (!l) throw httpError(404, "Requested entity was not found.");
+          if (!l.keyword) throw httpError(400, "Only a keyword label can be removed on an IMAP mailbox; mailwarden never deletes a folder.");
+          const carrying = [...snap.messages.values()].filter((m) => m.labelIds.includes(l.id));
+          await this.modify(carrying, [], [l.id]);
+          return ok("");
+        },
       },
       history: { list: () => unsupported("The change history (what_changed)") },
       settings: {

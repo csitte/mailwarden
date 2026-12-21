@@ -316,7 +316,7 @@ describe("IMAP mailbox behind the Gmail API", () => {
   it("refuses what IMAP has no answer for, with a message saying so", async () => {
     const fake = fakeImap({ folders: mailbox() });
     const api = account(fake.connector).api();
-    await expect(api.users.threads.modify({ userId: "me", id: "x", requestBody: { removeLabelIds: ["INBOX"] } })).rejects.toThrow(/not available on an IMAP mailbox/);
+    await expect(api.users.labels.patch({ userId: "me", id: "x", requestBody: { color: {} } })).rejects.toThrow(/not available on an IMAP mailbox/);
     await expect(api.users.history.list({ userId: "me", startHistoryId: "1" })).rejects.toThrow(/IMAP/);
     await expect(api.users.settings.filters.list({ userId: "me" })).rejects.toThrow(/IMAP/);
   });
@@ -329,5 +329,113 @@ describe("IMAP mailbox behind the Gmail API", () => {
     await expect(
       new ImapSession({ host: "imap.example", port: 993, user: "me" }, { set: "read", connector: fakeImap({ folders: [], password: "x" }).connector }).open({ kind: "password", secret: "s3cret" }),
     ).rejects.not.toThrow(/s3cret/);
+  });
+});
+
+const writable = (connector: ReturnType<typeof fakeImap>["connector"]) =>
+  new ImapMailbox(
+    { endpoint: { host: "imap.example", port: 993, user: "me@gmx.example" }, credential: async () => ({ kind: "password", secret: "pw" }) },
+    { connector, now: () => Date.parse("2026-12-21T10:00:00Z"), idleMs: 5, writable: true },
+  );
+
+describe("IMAP mailbox, changing it", () => {
+  const where = (folders: FakeFolder[], subject: string) => {
+    for (const f of folders) for (const m of f.messages) if (m.raw.includes(`Subject: ${subject}\r\n`)) return { folder: f.name, flags: m.flags };
+    return undefined;
+  };
+  const threadOf = async (api: ReturnType<ImapMailbox["api"]>, q: string) =>
+    (await api.users.messages.list({ userId: "me", q, includeSpamTrash: true })).data.messages![0].threadId!;
+
+  it("archives by moving to the \\Archive folder, and back by adding INBOX; the id stays", async () => {
+    const folders = mailbox();
+    const fake = fakeImap({ folders });
+    const api = writable(fake.connector).api();
+    const tid = await threadOf(api, "subject:\"Diffoniq 2.7\" -subject:Re");
+    const before = (await api.users.threads.get({ userId: "me", id: tid, format: "minimal" })).data.messages!.map((m) => m.id);
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { removeLabelIds: ["INBOX"] } });
+    expect(where(folders, "Diffoniq 2.7")!.folder).toBe("Archiv");
+    expect(where(folders, "Re: Diffoniq 2.7")!.folder).toBe("Archiv");
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: ["INBOX"] } });
+    expect(where(folders, "Diffoniq 2.7")!.folder).toBe("INBOX");
+    const after = (await api.users.threads.get({ userId: "me", id: tid, format: "minimal" })).data.messages!.map((m) => m.id);
+    expect(after).toEqual(before);
+  });
+
+  it("marks read and starred with flags and leaves the message where it is", async () => {
+    const folders = mailbox();
+    const fake = fakeImap({ folders });
+    const api = writable(fake.connector).api();
+    const tid = await threadOf(api, "subject:\"Diffoniq 2.7\" -subject:Re");
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { removeLabelIds: ["UNREAD"], addLabelIds: ["STARRED"] } });
+    expect(where(folders, "Diffoniq 2.7")!.folder).toBe("INBOX");
+    expect([...where(folders, "Diffoniq 2.7")!.flags].sort()).toEqual(["\\Flagged", "\\Seen"]);
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: ["UNREAD"] } });
+    expect(where(folders, "Diffoniq 2.7")!.flags).not.toContain("\\Seen");
+    expect(fake.commands.some((c) => c.startsWith("UID MOVE"))).toBe(false);
+  });
+
+  it("trashes into the trash folder and untrashes into the archive, as Gmail does", async () => {
+    const folders = mailbox();
+    const fake = fakeImap({ folders });
+    const api = writable(fake.connector).api();
+    const tid = await threadOf(api, "subject:Beleg");
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: ["TRASH"] } });
+    expect(where(folders, "Beleg")!.folder).toBe("Gel&APY-scht");
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { removeLabelIds: ["TRASH"] } });
+    expect(where(folders, "Beleg")!.folder).toBe("Archiv");
+  });
+
+  it("keeps a new label as a keyword on the message, which stays in its folder", async () => {
+    const folders = mailbox();
+    const fake = fakeImap({ folders });
+    const api = writable(fake.connector).api();
+    const created = (await api.users.labels.create({ userId: "me", requestBody: { name: "MCP/Snoozed/2026-12-24" } })).data;
+    const tid = await threadOf(api, "subject:\"Diffoniq 2.7\" -subject:Re");
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: [created.id!] } });
+    expect(where(folders, "Diffoniq 2.7")).toEqual({ folder: "INBOX", flags: ["MCP/Snoozed/2026-12-24"] });
+    const again = (await api.users.labels.list({ userId: "me" })).data.labels!;
+    expect(again.find((l) => l.name === "MCP/Snoozed/2026-12-24")?.id).toBe(created.id);
+    await expect(api.users.labels.create({ userId: "me", requestBody: { name: "two words" } })).rejects.toThrow(/keyword/);
+  });
+
+  it("sends nothing at all when the mailbox is served read-only", async () => {
+    const folders = mailbox();
+    const fake = fakeImap({ folders });
+    const api = account(fake.connector).api();
+    const tid = await threadOf(api, "subject:Beleg");
+    await expect(api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: ["TRASH"] } })).rejects.toThrow(/add `manage` to MAILWARDEN_TOOLS/);
+    expect(fake.commands.some((c) => /^(SELECT|UID STORE|UID MOVE)/.test(c))).toBe(false);
+    expect(where(folders, "Beleg")!.folder).toBe("Belege");
+  });
+
+  it("never expunges or sets \\Deleted, and does not fall back to copy-and-delete without MOVE", async () => {
+    const folders = mailbox();
+    const fake = fakeImap({ folders, capabilities: "IMAP4rev1 SASL-IR AUTH=PLAIN SPECIAL-USE UIDPLUS" });
+    const api = writable(fake.connector).api();
+    const tid = await threadOf(api, "subject:Beleg");
+    await expect(api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: ["TRASH"] } })).rejects.toThrow(/cannot MOVE/);
+    expect(where(folders, "Beleg")!.folder).toBe("Belege");
+    expect(fake.commands.some((c) => /EXPUNGE|\\Deleted|^COPY|^UID COPY/i.test(c))).toBe(false);
+  });
+
+  it("refuses two folder labels at once rather than guess", async () => {
+    const fake = fakeImap({ folders: mailbox() });
+    const api = writable(fake.connector).api();
+    const labels = (await api.users.labels.list({ userId: "me" })).data.labels!;
+    const belege = labels.find((l) => l.name === "Belege")!.id!;
+    const tid = await threadOf(api, "subject:\"Diffoniq 2.7\" -subject:Re");
+    await expect(api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: [belege, "Label_Fnope"] } })).rejects.toThrow(/Invalid label/);
+    await expect(api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: ["SENT"] } })).rejects.toThrow(/SENT/);
+  });
+});
+
+describe("IMAP session, second line of defense", () => {
+  it("refuses a write command on a read-only connection even if the mailbox asked for it", async () => {
+    const fake = fakeImap({ folders: mailbox() });
+    const s = new ImapSession({ host: "imap.example", port: 993, user: "me" }, { set: "read", connector: fake.connector });
+    await s.open({ kind: "password", secret: "pw" });
+    await expect(s.cmd('SELECT "INBOX"')).rejects.toThrow(/read-only allowlist/);
+    expect(fake.commands).not.toContain('SELECT "INBOX"');
+    await s.close();
   });
 });
