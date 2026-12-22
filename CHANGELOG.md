@@ -18,7 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command passes an allowlist: folders are opened with EXAMINE and messages fetched with BODY.PEEK,
   so nothing is marked read; EXPUNGE, DELETE and the `\Deleted` flag are never sent. SPF, DKIM and
   DMARC are read from the provider's own report when the account names its authserv-id
-  (`--authserv-id gmx.net`).
+  (`--authserv-id gmx.net`). Flags are read anew by every call; headers, which IMAP never changes,
+  stay in the process's memory, so a later call fetches whole only new or moved mail. A refused
+  login is not repeated with the same password for ten minutes, so the provider does not lock the
+  account.
 - **IMAP mailboxes can be changed with the `manage` tier.** Read state and stars are flags, a label
   mailwarden creates (`ToDo`, snooze) is a keyword (one made with `create_label` is known to later
   calls of the same server before any mail carries it), and a label that names a place moves the message:

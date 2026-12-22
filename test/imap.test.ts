@@ -8,8 +8,8 @@ import {
   ResponseSplitter,
 } from "../src/imap/protocol.js";
 import { decodeTransfer, filenamesFromStructure, headerParam, parseHeaders, toPayload, type ParsedLeaf } from "../src/imap/mime.js";
-import { folderRole, ImapMailbox, requiredFreeWords, threadRoot } from "../src/imap/mailbox.js";
-import { ImapSession } from "../src/imap/client.js";
+import { folderRole, ImapMailbox, isLoginRefusal, LOGIN_PAUSE_MS, requiredFreeWords, threadRoot } from "../src/imap/mailbox.js";
+import { ImapCommandError, ImapSession } from "../src/imap/client.js";
 import { parseImapConfig, readSetupArgs } from "../src/imap/config.js";
 import { Gmail } from "../src/gmail.js";
 import { parseAuthentication, setTrustedAuthservId, TRUSTED_AUTHSERV_ID } from "../src/authentication.js";
@@ -562,6 +562,75 @@ describe("IMAP mailbox, what a review found (22.12.2026)", () => {
     const fake = fakeImap({ folders: mailbox(), password: "right" });
     await expect(account(fake.connector).api().users.getProfile({ userId: "me" })).rejects.toThrow(/authentication failed/);
     expect(fake.commands.at(-1)).toBe("LOGOUT");
+  });
+});
+
+describe("IMAP mailbox, across tool calls (22.12.2026)", () => {
+  const acct = (secret: () => string = () => "pw") => ({
+    endpoint: { host: "imap.example", port: 993, user: "me@gmx.example" },
+    credential: async () => ({ kind: "password" as const, secret: secret() }),
+  });
+  const headerReads = (commands: string[]) => commands.filter((c) => c.includes("BODY.PEEK[HEADER]")).length;
+
+  it("reads the headers once per process: a later call fetches flags, and headers only of new mail", async () => {
+    const folders = mailbox();
+    const fake = fakeImap({ folders });
+    const a = acct();
+    const opts = { connector: fake.connector, idleMs: 5 };
+    await new ImapMailbox(a, opts).api().users.messages.list({ userId: "me" });
+    const first = headerReads(fake.commands);
+    expect(first).toBe(folders.filter((f) => f.messages.length).length);
+    // Between the calls: a mail arrives, and one is read in the webmail.
+    folders[0].messages.push({ uid: 13, flags: [], internalDate: "16-Dec-2026 10:00:00 +0000", raw: msg("n@x", "New one") });
+    folders[0].messages[0].flags.push("\\Seen");
+    const api = new ImapMailbox(a, opts).api();
+    const list = (await api.users.messages.list({ userId: "me", labelIds: ["UNREAD"] })).data.messages ?? [];
+    const later = fake.commands.slice(fake.commands.lastIndexOf("LIST \"\" \"*\""));
+    expect(later.filter((c) => c.includes("BODY.PEEK[HEADER]"))).toEqual(["UID FETCH 13 (UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER])"]);
+    // The flags are this call's: the read mail is no longer unread, the new one is.
+    const subjects = await Promise.all(list.map(async (m) => (await api.users.messages.get({ userId: "me", id: m.id!, format: "metadata" })).data.payload!.headers!.find((h) => h.name === "Subject")?.value));
+    expect(subjects).toEqual(["New one"]);
+  });
+
+  it("keeps the headers apart by account", async () => {
+    const fake = fakeImap({ folders: mailbox() });
+    const opts = { connector: fake.connector, idleMs: 5 };
+    await new ImapMailbox(acct(), opts).api().users.messages.list({ userId: "me" });
+    const first = headerReads(fake.commands);
+    await new ImapMailbox(acct(), opts).api().users.messages.list({ userId: "me" });
+    expect(headerReads(fake.commands)).toBe(2 * first);
+  });
+
+  it("does not send a refused password again for a while; a new one is tried at once", async () => {
+    let now = Date.parse("2026-12-22T10:00:00Z");
+    let secret = "wrong";
+    const fake = fakeImap({ folders: mailbox(), password: "right" });
+    const a = acct(() => secret);
+    const opts = { connector: fake.connector, idleMs: 5, now: () => now };
+    await expect(new ImapMailbox(a, opts).api().users.getProfile({ userId: "me" })).rejects.toThrow(/authentication failed/);
+    const logins = () => fake.commands.filter((c) => c.startsWith("AUTHENTICATE")).length;
+    expect(logins()).toBe(1);
+    // The agent calls again, and again: nothing reaches the server.
+    for (let i = 0; i < 3; i++) await expect(new ImapMailbox(a, opts).api().users.getProfile({ userId: "me" })).rejects.toThrow(/does not send the same credential again for 10 more minute/);
+    expect(logins()).toBe(1);
+    expect(fake.connections()).toBe(1);
+    // The pause ends: one more try.
+    now += LOGIN_PAUSE_MS;
+    await expect(new ImapMailbox(a, opts).api().users.getProfile({ userId: "me" })).rejects.toThrow(/authentication failed/);
+    expect(logins()).toBe(2);
+    // The right password, stored meanwhile, is sent at once and lifts the pause.
+    secret = "right";
+    await new ImapMailbox(a, opts).api().users.getProfile({ userId: "me" });
+    expect(logins()).toBe(3);
+  });
+
+  it("takes only a refused credential as a reason to pause", () => {
+    expect(isLoginRefusal(new ImapCommandError("AUTHENTICATE PLAIN", "NO", "[AUTHENTICATIONFAILED] Authentication failed"))).toBe(true);
+    expect(isLoginRefusal(new ImapCommandError("LOGIN", "NO", "invalid password"))).toBe(true);
+    expect(isLoginRefusal(new ImapCommandError("AUTHENTICATE PLAIN", "NO", "[UNAVAILABLE] try later"))).toBe(false);
+    expect(isLoginRefusal(new ImapCommandError("AUTHENTICATE PLAIN", "BAD", "syntax"))).toBe(false);
+    expect(isLoginRefusal(new ImapCommandError("EXAMINE", "NO", "no such folder"))).toBe(false);
+    expect(isLoginRefusal(Object.assign(new Error("connection closed"), { code: "ECONNRESET" }))).toBe(false);
   });
 });
 

@@ -40,7 +40,8 @@ export function demoMode(): boolean {
 /** A Gmail client for one call: fresh auth per call for Google, the one mailbox for the demo. */
 export async function gmailClient(): Promise<Gmail> {
   if (demo) return new Gmail(demo.api());
-  // One connection per call, opened on the first request and closed after the last: live, no cache.
+  // One connection per call, opened on the first request and closed after the last. Flags are read
+  // live by every call; headers, which IMAP never changes, stay in memory (src/imap/mailbox.ts).
   if (imap) return new Gmail(new ImapMailbox(imap.account, { writable: imap.writable }).api());
   return new Gmail(await getAuth(false));
 }

@@ -12,15 +12,17 @@
  *   (an IMAP UID does not). A thread is the messages sharing the first entry of `References`
  *   (else `In-Reply-To`, else their own Message-ID), the way a mail program threads.
  *
- * Live, no cache: every `Gmail` object (one per tool call) opens its own connection and reads the
- * mailbox's headers once; nothing is kept after the call. Reading only: every folder is opened
- * with EXAMINE and fetched with BODY.PEEK, so the server itself keeps flags as they are.
+ * Live, no mirror: every `Gmail` object (one per tool call) opens its own connection and reads every
+ * folder's flags anew. What never changes on an IMAP server (a message's headers, date, size and
+ * structure, under one UIDVALIDITY) stays in the process's memory for the next call, never on disk;
+ * only messages that call has not seen are fetched whole. Reading only: every folder is opened with
+ * EXAMINE and fetched with BODY.PEEK, so the server itself keeps flags as they are.
  */
 import { createHash } from "node:crypto";
 import type { gmail_v1 } from "@googleapis/gmail";
 import { decodeCharset } from "../charset.js";
 import { asksForTrashOrSpam, matchesQuery, parseQuery, type QueryContext, type Searchable } from "../demo-query.js";
-import { ImapSession, type Connector, type ImapCredential, type ImapEndpoint } from "./client.js";
+import { ImapCommandError, ImapSession, type Connector, type ImapCredential, type ImapEndpoint } from "./client.js";
 import { filenamesFromStructure, headerParam, headerValue, parseHeaders, snippetFrom, toPayload, type Header, type ParsedLeaf } from "./mime.js";
 import { asText, decodeMailboxName, pairs, parseValues, quoted, type ImapValue } from "./protocol.js";
 
@@ -119,6 +121,49 @@ function keywordsCreated(a: ImapAccount): Map<string, string> {
   let m = createdKeywords.get(a);
   if (!m) createdKeywords.set(a, (m = new Map()));
   return m;
+}
+
+/** What a folder's messages looked like when last read, by folder (wire name). */
+type FolderCache = Map<string, { validity: string; byUid: Map<number, Stored> }>;
+
+/**
+ * The fixed part of every message read in this process, by account: headers, date, size and
+ * structure, which an IMAP server never changes under one UIDVALIDITY (a UID is not given twice).
+ * Every tool call is a new mailbox object; without this each one fetched every header again, 2.4 to
+ * 2.9 s on a GMX mailbox of 845 messages (22.12.2026), growing with the mailbox. Flags are read anew
+ * by every call. In memory only, gone with the process; it holds what one call held anyway.
+ */
+const headerCache = new WeakMap<ImapAccount, FolderCache>();
+function headersCached(a: ImapAccount): FolderCache {
+  let m = headerCache.get(a);
+  if (!m) headerCache.set(a, (m = new Map()));
+  return m;
+}
+
+/**
+ * How long a credential the server refused is not sent again. Every tool call logs in anew: with a
+ * wrong or revoked password an agent's calls would pile up failed logins until the provider locks
+ * the account. A changed credential (a new password, a fresh token) is tried at once.
+ */
+export const LOGIN_PAUSE_MS = 10 * 60_000;
+
+/** The last refused login by account: a hash of the credential (memory only), until when, and why. */
+const refusedLogins = new WeakMap<ImapAccount, { fingerprint: string; until: number; serverText: string }>();
+
+const fingerprintOf = (c: ImapCredential) => hex16(`login:${c.kind}:${c.kind === "password" ? c.secret : c.accessToken}`);
+
+/**
+ * Whether an error is the server refusing the credential: NO to LOGIN or AUTHENTICATE, unless the
+ * server says it is unavailable for now (RFC 5530 `[UNAVAILABLE]`), which is no verdict on the
+ * password. Pure; exported for tests.
+ */
+export function isLoginRefusal(e: unknown): e is ImapCommandError {
+  return (
+    e instanceof ImapCommandError &&
+    e.status === "NO" &&
+    /^(LOGIN|AUTHENTICATE)\b/.test(e.command) &&
+    !/^\s*\[UNAVAILABLE\]/i.test(e.serverText)
+  );
 }
 
 /**
@@ -232,11 +277,14 @@ export class ImapMailbox {
   private idle: NodeJS.Timeout | undefined;
   private busy = 0;
   /**
-   * What a folder's messages looked like when last read, by UID, for as long as the connection
-   * lives: a re-read after a change then fetches every message's flags but the headers only of
-   * messages it has not seen (moved in, arrived). Gone with the UIDVALIDITY it was read under.
+   * What a folder's messages looked like when last read, by UID, shared by every mailbox object of
+   * this account in the process (`headerCache`): a read fetches every message's flags but the
+   * headers only of messages not seen before (moved in, arrived). Gone with the UIDVALIDITY it was
+   * read under.
    */
-  private seen = new Map<string, { validity: string; byUid: Map<number, Stored> }>();
+  private get seen(): FolderCache {
+    return headersCached(this.account);
+  }
   /** The tail of the queue of folder-bound command sequences, see `exclusive`. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -258,13 +306,27 @@ export class ImapMailbox {
       this.selected = false;
     }
     this.opening ??= (async () => {
+      const credential = await this.account.credential();
+      const now = (this.opts.now ?? Date.now)();
+      const fingerprint = fingerprintOf(credential);
+      const refused = refusedLogins.get(this.account);
+      if (refused && refused.fingerprint === fingerprint && now < refused.until) {
+        const minutes = Math.ceil((refused.until - now) / 60_000);
+        throw new Error(
+          `IMAP ${this.account.endpoint.host}: the server refused this login (${refused.serverText.slice(0, 120)}). ` +
+            `mailwarden does not send the same credential again for ${minutes} more minute(s), so the provider does not lock the account. ` +
+            `Store the right password with --imap-setup (it is tried at once), or restart the server.`,
+        );
+      }
       const s = new ImapSession(this.account.endpoint, { set: this.opts.writable ? "write" : "read", connector: this.opts.connector });
       // A failed login leaves the connection open; close it, or it holds the process (a `--sweep`
       // run) until the server gives up on it.
-      await s.open(await this.account.credential()).catch(async (e: unknown) => {
+      await s.open(credential).catch(async (e: unknown) => {
         await s.close();
+        if (isLoginRefusal(e)) refusedLogins.set(this.account, { fingerprint, until: now + LOGIN_PAUSE_MS, serverText: e.serverText });
         throw e;
       });
+      refusedLogins.delete(this.account);
       this.session = s;
       return s;
     })();
@@ -290,14 +352,13 @@ export class ImapMailbox {
     }
   }
 
-  /** Closes the connection and forgets what it read. */
+  /** Closes the connection and forgets this call's snapshot; the header cache stays (`headerCache`). */
   async close(): Promise<void> {
     const s = this.session;
     this.session = undefined;
     this.opening = undefined;
     this.examined = undefined;
     this.snap = undefined;
-    this.seen.clear();
     await s?.close();
   }
 
@@ -333,7 +394,7 @@ export class ImapMailbox {
 
   /**
    * Every message of the open folder with its current flags. Headers, date, size and structure
-   * come from what this connection read before, when it has; only messages it has not seen are
+   * come from what this process read before, when it has; only messages it has not seen are
    * fetched whole. A server without UIDVALIDITY gets the full read every time.
    */
   private async readFolder(s: ImapSession, f: Folder, validity: string): Promise<{ stored: Stored; flags: string[] }[]> {

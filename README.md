@@ -1080,6 +1080,14 @@ messages fetched with `BODY.PEEK`, so nothing is marked read. Searching for free
 server (`SEARCH TEXT`); a free word under `OR` or `-` makes mailwarden read the messages itself and
 is refused above 200 candidates.
 
+Every tool call opens its own connection and reads every folder's flags anew, so read state, stars
+and folders are always the server's. What IMAP never changes (a message's headers, date, size and
+structure) stays in the server process's memory after the first call, never on disk, so a later
+call fetches whole only the mail that arrived or moved since. When the server refuses the login,
+mailwarden does not send the same password again for ten minutes, so an agent's repeated calls do
+not pile up failed logins until the provider locks the account; a password stored anew with
+`--imap-setup` is tried at once.
+
 With `manage`, the label tools change the mailbox the IMAP way. Read state and stars are the flags
 `\Seen` and `\Flagged`; a label mailwarden creates (`ToDo`, the snooze labels) is a keyword, so the
 message stays where it is, as with a Gmail label. A label that names a place moves the message:
