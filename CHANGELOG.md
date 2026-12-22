@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   DMARC are read from the provider's own report when the account names its authserv-id
   (`--authserv-id gmx.net`).
 - **IMAP mailboxes can be changed with the `manage` tier.** Read state and stars are flags, a label
-  mailwarden creates (`ToDo`, snooze) is a keyword, and a label that names a place moves the message:
+  mailwarden creates (`ToDo`, snooze) is a keyword (one made with `create_label` is known to later
+  calls of the same server before any mail carries it), and a label that names a place moves the message:
   archive to the server's archive folder, trash to its trash folder, untrash back to the archive,
   INBOX back to the inbox. Only with `MOVE`; never copy-and-delete, never `EXPUNGE` or `\Deleted`.
   Snooze, unsnooze and the sweep work as on Gmail, `--sweep` included (with `MAILWARDEN_IMAP` set). A

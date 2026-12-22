@@ -30,6 +30,11 @@ export interface FakeServerOptions {
   uidValidity?: () => number;
   /** Answers `UID SEARCH` in a folder; default: substring of the raw message, case-insensitive. */
   search?: (folder: FakeFolder, words: string[]) => number[];
+  /**
+   * Lines sent after the answers to a `UID FETCH` and before its tagged OK, as a server sends an
+   * unsolicited FETCH when another client changed a flag meanwhile.
+   */
+  unsolicited?: (command: string, folder: FakeFolder) => string | undefined;
 }
 
 export function fakeImap(opts: FakeServerOptions): { connector: Connector; commands: string[]; connections: () => number } {
@@ -165,6 +170,8 @@ export function fakeImap(opts: FakeServerOptions): { connector: Connector; comma
             send(")\r\n");
           } else send(`* ${seq} FETCH (${parts.join(" ")})\r\n`);
         }
+        const extra = opts.unsolicited?.(cmd, selected!);
+        if (extra) send(extra);
         return ok();
       }
       send(`${tag} BAD unknown command\r\n`);

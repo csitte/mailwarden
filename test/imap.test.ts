@@ -366,9 +366,8 @@ describe("IMAP mailbox, one open folder per connection", () => {
 
 describe("IMAP mailbox, a dropped connection", () => {
   it("opens a new connection and the call is retried, with the folder opened again", async () => {
-    // The first body fetch fills the list's snippet; the second is the thread read, and drops.
-    let bodies = 0;
-    const fake = fakeImap({ folders: mailbox(), dropOn: (c, n) => n === 1 && c.includes("BODY.PEEK[]") && ++bodies === 2 });
+    // The first body fetch is the thread read (the list reads none), and it drops.
+    const fake = fakeImap({ folders: mailbox(), dropOn: (c, n) => n === 1 && c.includes("BODY.PEEK[]") });
     // A long idle time: the idle close would otherwise open a fresh connection on its own and
     // hide whether a dead one is noticed.
     const box = new ImapMailbox(
@@ -504,6 +503,65 @@ describe("IMAP mailbox, changing it", () => {
     const tid = await threadOf(api, "subject:\"Diffoniq 2.7\" -subject:Re");
     await expect(api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: [belege, "Label_Fnope"] } })).rejects.toThrow(/Invalid label/);
     await expect(api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: ["SENT"] } })).rejects.toThrow(/SENT/);
+  });
+});
+
+describe("IMAP mailbox, what a review found (22.12.2026)", () => {
+  const acct = () => ({
+    endpoint: { host: "imap.example", port: 993, user: "me@gmx.example" },
+    credential: async () => ({ kind: "password" as const, secret: "pw" }),
+  });
+
+  it("takes an unsolicited FETCH as a flag change, not as another message", async () => {
+    // Someone reads the first mail in the webmail while the folder is being fetched: the server
+    // appends what changed, once with the UID and once without.
+    const fake = fakeImap({
+      folders: mailbox(),
+      unsolicited: (cmd, f) => (f.name === "INBOX" && cmd.startsWith("UID FETCH 1:*") ? "* 1 FETCH (UID 11 FLAGS (\\Seen))\r\n* 1 FETCH (FLAGS (\\Seen))\r\n" : undefined),
+    });
+    const api = account(fake.connector).api();
+    const inbox = (await api.users.messages.list({ userId: "me", labelIds: ["INBOX"] })).data.messages!;
+    expect(inbox).toHaveLength(2);
+    const first = (await api.users.messages.get({ userId: "me", id: inbox[1].id!, format: "metadata" })).data;
+    expect(first.payload!.headers!.find((h) => h.name === "Subject")?.value).toBe("Diffoniq 2.7");
+    // The later answer is the newer state.
+    expect(first.labelIds).not.toContain("UNREAD");
+  });
+
+  it("keeps every copy of a Message-ID that stands three times in one folder", async () => {
+    const same = (uid: number, body: string) => ({ uid, flags: [], internalDate: `1${uid}-Dec-2026 10:00:00 +0000`, raw: msg("dup@x", "Dup", [], body) });
+    const fake = fakeImap({ folders: [{ name: "INBOX", attrs: [], messages: [same(1, "one"), same(2, "two"), same(3, "three")] }] });
+    const ids = (await account(fake.connector).api().users.messages.list({ userId: "me" })).data.messages!.map((m) => m.id);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("knows a label create_label made in an earlier call, before any mail carries it", async () => {
+    const folders = mailbox();
+    const fake = fakeImap({ folders });
+    const a = acct();
+    const opts = { connector: fake.connector, idleMs: 5, writable: true };
+    const created = (await new ImapMailbox(a, opts).api().users.labels.create({ userId: "me", requestBody: { name: "Later" } })).data;
+    // The next tool call is a new mailbox object on the same account.
+    const api = new ImapMailbox(a, opts).api();
+    expect((await api.users.labels.list({ userId: "me" })).data.labels!.map((l) => l.id)).toContain(created.id);
+    const tid = (await api.users.messages.list({ userId: "me", q: "subject:Beleg" })).data.messages![0].threadId!;
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: [created.id!] } });
+    expect(folders.find((f) => f.name === "Belege")!.messages[0].flags).toContain("Later");
+  });
+
+  it("lists threads without reading a body; search shows the last message's words", async () => {
+    const fake = fakeImap({ folders: mailbox() });
+    const api = account(fake.connector).api();
+    await api.users.threads.list({ userId: "me", maxResults: 100 });
+    expect(fake.commands.some((c) => c.includes("BODY.PEEK[]"))).toBe(false);
+    const res = await new Gmail(account(fake.connector).api()).search("subject:Diffoniq in:inbox", 5);
+    expect(res.threads[0].snippet).toBe("thanks");
+  });
+
+  it("closes the connection when the login fails", async () => {
+    const fake = fakeImap({ folders: mailbox(), password: "right" });
+    await expect(account(fake.connector).api().users.getProfile({ userId: "me" })).rejects.toThrow(/authentication failed/);
+    expect(fake.commands.at(-1)).toBe("LOGOUT");
   });
 });
 

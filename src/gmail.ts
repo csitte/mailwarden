@@ -1261,7 +1261,9 @@ export class Gmail {
           lastMessageSent: (last?.labelIds ?? []).includes("SENT"),
           unread: labelIds.includes("UNREAD"),
           labelIds,
-          snippet: t.snippet ?? msgs[0]?.snippet ?? "",
+          // Gmail's thread snippet is the last message's; a list without one (the IMAP adapter
+          // gives none it has not read) falls back to the same message.
+          snippet: t.snippet ?? msgs.at(-1)?.snippet ?? "",
           ...summarizeAttachments(msgs.flatMap((m) => collectAttachments(m))),
           signals: messageSignals(msgs[0]),
         });

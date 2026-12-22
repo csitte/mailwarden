@@ -109,6 +109,19 @@ const isLabelKeyword = (flag: string) => !flag.startsWith("\\") && !SYSTEM_KEYWO
 const keywordLabelId = (k: string) => `Label_K${hex16(`keyword:${k.toLowerCase()}`)}`;
 
 /**
+ * The keyword labels `labels.create` made in this process, by account (id to name). A keyword
+ * exists on the server only once a message carries it, and every tool call reads the mailbox
+ * anew: without this the id `create_label` returned was unknown to the next call. Names only, in
+ * memory, gone with the process.
+ */
+const createdKeywords = new WeakMap<ImapAccount, Map<string, string>>();
+function keywordsCreated(a: ImapAccount): Map<string, string> {
+  let m = createdKeywords.get(a);
+  if (!m) createdKeywords.set(a, (m = new Map()));
+  return m;
+}
+
+/**
  * Whether a label name can be an IMAP keyword: an atom, so no space, parenthesis, brace, quote,
  * backslash, percent, asterisk or bracket, and not a system flag. Pure; exported for tests.
  */
@@ -246,7 +259,12 @@ export class ImapMailbox {
     }
     this.opening ??= (async () => {
       const s = new ImapSession(this.account.endpoint, { set: this.opts.writable ? "write" : "read", connector: this.opts.connector });
-      await s.open(await this.account.credential());
+      // A failed login leaves the connection open; close it, or it holds the process (a `--sweep`
+      // run) until the server gives up on it.
+      await s.open(await this.account.credential()).catch(async (e: unknown) => {
+        await s.close();
+        throw e;
+      });
       this.session = s;
       return s;
     })();
@@ -320,39 +338,61 @@ export class ImapMailbox {
    */
   private async readFolder(s: ImapSession, f: Folder, validity: string): Promise<{ stored: Stored; flags: string[] }[]> {
     const flagsOf = (p: Map<string, ImapValue>) => (Array.isArray(p.get("FLAGS")) ? (p.get("FLAGS") as ImapValue[]) : []).map(asText);
+    // A server may add an unsolicited FETCH to the answer (another client changed a flag): with or
+    // without the UID, and with no header. It is a flag change, never a message of its own; taken
+    // as one, it became a message without headers (and was kept as such for the re-reads).
+    // So: answers without a UID are dropped, one entry per UID, the later flags win.
+    const uidOf = (p: Map<string, ImapValue>) => {
+      const n = Number(asText(p.get("UID")));
+      return Number.isInteger(n) && n > 0 ? n : undefined;
+    };
     const fullFetch = async (set: string) => {
-      const out: { stored: Stored; flags: string[] }[] = [];
+      const byUid = new Map<number, { stored: Stored; flags: string[] }>();
+      const laterFlags = new Map<number, string[]>();
       for (const r of await s.cmd(`UID FETCH ${set} (UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER])`)) {
         const v = parseValues(r);
         if (v[2] !== "FETCH" || !Array.isArray(v[3])) continue;
         const p = pairs(v[3]);
+        const uid = uidOf(p);
+        if (uid === undefined) continue;
         const head = p.get("BODY[HEADER]");
+        if (!Buffer.isBuffer(head)) {
+          if (p.has("FLAGS")) laterFlags.set(uid, flagsOf(p));
+          continue;
+        }
         const date = Date.parse(asText(p.get("INTERNALDATE")).replace(/^(\d+)-(\w+)-(\d+) /, "$2 $1 $3 "));
-        out.push({
+        laterFlags.delete(uid);
+        byUid.set(uid, {
           stored: {
-            uid: Number(asText(p.get("UID"))),
+            uid,
             internalDate: Number.isFinite(date) ? date : 0,
             size: Number(asText(p.get("RFC822.SIZE"))) || 0,
-            headers: Buffer.isBuffer(head) ? parseHeaders(head) : [],
+            headers: parseHeaders(head),
             filenames: filenamesFromStructure(p.get("BODYSTRUCTURE")),
           },
           flags: flagsOf(p),
         });
       }
-      return out;
+      for (const [uid, flags] of laterFlags) {
+        const x = byUid.get(uid);
+        if (x) x.flags = flags;
+      }
+      return [...byUid.values()];
     };
     const known = validity ? this.seen.get(f.wire) : undefined;
     let result: { stored: Stored; flags: string[] }[];
     if (!known || known.validity !== validity) {
       result = await fullFetch("1:*");
     } else {
-      const current: { uid: number; flags: string[] }[] = [];
+      const flagsByUid = new Map<number, string[]>();
       for (const r of await s.cmd("UID FETCH 1:* (UID FLAGS)")) {
         const v = parseValues(r);
         if (v[2] !== "FETCH" || !Array.isArray(v[3])) continue;
         const p = pairs(v[3]);
-        current.push({ uid: Number(asText(p.get("UID"))), flags: flagsOf(p) });
+        const uid = uidOf(p);
+        if (uid !== undefined && p.has("FLAGS")) flagsByUid.set(uid, flagsOf(p));
       }
+      const current = [...flagsByUid].map(([uid, flags]) => ({ uid, flags }));
       const fresh = current.filter((c) => !known.byUid.has(c.uid)).map((c) => c.uid);
       const fetched = !fresh.length ? [] : fresh.length > UID_LIST_LIMIT ? await fullFetch("1:*") : await fullFetch(fresh.join(","));
       const byUid = new Map(fetched.map((x) => [x.stored.uid, x.stored]));
@@ -398,6 +438,7 @@ export class ImapMailbox {
       if (role === "user" && labelId) labels.set(labelId, { id: labelId, name, type: "user", folder });
       folders.push(folder);
     }
+    for (const [id, name] of keywordsCreated(this.account)) labels.set(id, { id, name, type: "user", keyword: name });
 
     const messages = new Map<string, Msg>();
     const threads = new Map<string, Msg[]>();
@@ -413,6 +454,8 @@ export class ImapMailbox {
         const mid = firstMsgId(headerValue(headers, "Message-ID"));
         let id = hex16(mid ? `m:${mid}` : `x:${f.name}:${uid}`);
         if (messages.has(id)) id = hex16(`m:${mid}:${f.name}`);
+        // A third copy in the same folder: only the UID tells it apart (it then changes on a move).
+        if (messages.has(id)) id = hex16(`m:${mid}:${f.name}:${uid}`);
         const labelIds: string[] = [];
         if (f.labelId) labelIds.push(f.labelId);
         if (!flags.some((x) => x.toLowerCase() === "\\seen") && f.role !== "sent" && f.role !== "drafts") labelIds.push("UNREAD");
@@ -715,14 +758,16 @@ export class ImapMailbox {
           const latest = (tid: string) => Math.max(...(snap.threads.get(tid) ?? []).map((m) => m.internalDate));
           const ids = [...new Set(found.map((m) => m.threadId))].sort((a, b) => latest(b) - latest(a));
           const { slice, next } = page(ids, p.maxResults, p.pageToken);
-          // Gmail answers with the snippet of each thread's last message; IMAP has none to give,
-          // so the last message of each listed thread is read (BODY.PEEK) for it.
-          for (const id of slice) {
-            const last = snap.threads.get(id)?.at(-1);
-            if (last && last.snippet === undefined) await this.full(last).catch(() => undefined);
-          }
+          // Gmail answers with the snippet of each thread's last message. IMAP has none without
+          // reading the whole message, and none of mailwarden's callers needs it from the list:
+          // `search` reads each hit whole anyway and takes it from there, the others use only the
+          // ids. Reading it here cost one whole message per listed thread (a hundred for a search
+          // with a read-state filter), so the snippet is given only when this call already has it.
           return ok({
-            threads: slice.map((id) => ({ id, snippet: snap.threads.get(id)?.at(-1)?.snippet ?? "", historyId: "1" })),
+            threads: slice.map((id) => {
+              const snippet = snap.threads.get(id)?.at(-1)?.snippet;
+              return { id, ...(snippet !== undefined ? { snippet } : {}), historyId: "1" };
+            }),
             resultSizeEstimate: ids.length,
             ...(next ? { nextPageToken: next } : {}),
           });
@@ -786,6 +831,7 @@ export class ImapMailbox {
           if ([...snap.labels.values()].some((l) => l.name.toLowerCase() === name.toLowerCase())) throw httpError(409, "Label name exists or conflicts");
           const entry: LabelEntry = { id: keywordLabelId(name), name, type: "user", keyword: name };
           snap.labels.set(entry.id, entry);
+          keywordsCreated(this.account).set(entry.id, name);
           return ok({ id: entry.id, name, type: "user" });
         },
         patch: () => unsupported("Label colors"),
@@ -796,6 +842,7 @@ export class ImapMailbox {
           if (!l.keyword) throw httpError(400, "Only a keyword label can be removed on an IMAP mailbox; mailwarden never deletes a folder.");
           const carrying = [...snap.messages.values()].filter((m) => m.labelIds.includes(l.id));
           await this.modify(carrying, [], [l.id]);
+          keywordsCreated(this.account).delete(l.id);
           return ok("");
         },
       },
