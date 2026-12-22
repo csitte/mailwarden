@@ -169,6 +169,19 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
    project as the second choice, because a personal-mode client authorizes only the account that
    created it (`client_user_mismatch` for any other), so several accounts on one client need the
    classic one.
+10. **IMAP, what the review of 22 December 2026 left open.** Built the same day: headers kept in
+    memory across calls, a pause after a refused login. Not built:
+    - **Untrash of one's own sent mail.** It goes back to the archive, as on Gmail; on IMAP it was
+      in the sent folder before. Back to the sent folder when the sender is the account itself?
+      Needs a decision.
+    - **The default tiers with `MAILWARDEN_IMAP`.** Without `MAILWARDEN_TOOLS` the start fails,
+      because the default holds `filters`. In IMAP mode the default could be `read`.
+    - **`--check` for an IMAP account:** account file, password in the keystore, login, `MOVE`,
+      the archive folder.
+    - **Measure whether the provider strips a forged `Authentication-Results`.** GMX puts its own
+      report on top in every inbox mail looked at; whether it removes a header with its own
+      authserv-id that a sender wrote is not measured. If not, the SPF/DKIM/DMARC reading can be
+      forged. Needs a test mail from outside.
 
 Shipped: MCP SDK v2 / spec 2026-07-28 (step 1 in 0.32.0, step 2 in 0.35.0, see
 [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)).
