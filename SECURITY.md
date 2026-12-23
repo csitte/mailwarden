@@ -28,19 +28,37 @@ In memory, and only for as long as the process runs, it holds two short-lived li
 else: the senders `unsubscribe` and `bulk_unsubscribe` already contacted (kept until the process ends), and the message ids of a `bulk_modify` dry
 run behind its `previewToken` (at most twenty sets, each for 30 minutes — ids, never content).
 
+**An IMAP mailbox (`MAILWARDEN_IMAP`, experimental, unreleased until the next version)** changes
+this list. On disk: `~/.mailwarden/imap.<name>.json` (host, port, user, the provider's authserv-id)
+and the password in the OS keystore, never in a file. In memory, for as long as the process runs:
+the headers, date, size and structure of every message read (subjects and addresses included, so
+a later call need not fetch them again; never written to disk), the names of keywords created with
+`create_label`, and a hash of a password the server refused (so the same one is not sent again for
+ten minutes; the pause ends with the process).
+
 ## Data flow
 
 ```
 AI client ──stdio/loopback HTTP──▶ mailwarden ──HTTPS──▶ Gmail API
                                        │
                                        └── ~/.mailwarden/{credentials.json, token[.<account>].json}
+
+AI client ──stdio/loopback HTTP──▶ mailwarden ──IMAP over TLS──▶ the configured IMAP server
+           (MAILWARDEN_IMAP)           │
+                                       └── ~/.mailwarden/imap.<name>.json, password in the OS keystore
 ```
+
+With `MAILWARDEN_IMAP` the IMAP server takes the Gmail API's place; no Google host is contacted.
+That connection does not pass `src/egress.ts` (which guards Google's API): every IMAP command passes
+the allowlist in `src/imap/protocol.ts` instead, which lets a `read` deployment open folders only
+with `EXAMINE` and fetch only with `BODY.PEEK`, and never lets `EXPUNGE`, `DELETE`, `COPY`, `APPEND`
+or a `\Deleted` flag through in any tier.
 
 One exception, and only when the `unsubscribe` or `bulk_unsubscribe` tool is called: an HTTPS request
 (plus up to three redirects) to the opt-out endpoint named in the addressed message's own
 `List-Unsubscribe` header — for `bulk_unsubscribe`, at most one such request per distinct sender
 (threat 9 below). Otherwise nothing else is contacted — no telemetry, no analytics, no crash
-reporting, no third-party host.
+reporting, no third-party host besides the mailbox's own (Google, or the configured IMAP server).
 
 With `--demo` the right-hand side is not there: the tools talk to an invented mailbox in the
 server's memory, `~/.mailwarden` is not read, and nothing leaves the process — the unsubscribe
@@ -309,7 +327,11 @@ Model can't tell quoted mail from a command.
   server (a POP fetch from another account, an app's insert) may carry no Gmail report, and a
   forgery claiming `mx.google.com` is then read as Gmail's. Through 0.22.1 the first report was read
   whatever its id, which let a forged pass stand as the verdict on exactly the messages Gmail had
-  not stamped. Values are validated as tokens rather than passed through, so a field a caller reads
+  not stamped. For an IMAP mailbox the provider's authserv-id (`--authserv-id`) takes the place of
+  `mx.google.com`, and without one no report is read. The same trust then rests on that provider
+  removing forged reports under its own id from incoming mail: measured for GMX on 23 December 2026
+  (a forged `gmx.net` report sent through an outside relay did not arrive), for no other provider.
+  Values are validated as tokens rather than passed through, so a field a caller reads
   as a verdict cannot carry a sentence, and a message with no report from Gmail is marked `unchecked` rather than left blank. What the field does **not** claim: a passing DMARC says
   the mail really came from that domain, not that the domain is honest — a phisher can hold perfect
   authentication on his own lookalike domain (0.17.0).

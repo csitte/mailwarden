@@ -39,8 +39,9 @@ A reliable, **native** Gmail [MCP](https://modelcontextprotocol.io) server — f
   unless you switch on the opt-in [`drafts` tier](#drafts-opt-in--written-here-sent-by-you), which
   saves drafts for you to send yourself. **One deliberate exception:**
   `unsubscribe` / `bulk_unsubscribe` (manage tier) contact the opt-out endpoint named in a message's
-  own header — the only non-Google host mailwarden ever reaches, and a `read`-tier deployment makes
-  no outbound request at all. Details under
+  own header — the only host besides Google (or, for an [IMAP mailbox](#imap-mailboxes-experimental),
+  the configured IMAP server in Google's place) mailwarden ever reaches, and a `read`-tier
+  deployment makes no other outbound request at all. Details under
   [Security & privacy](#security--privacy) and
   [Unsubscribing](#unsubscribing--the-one-outbound-request).
 - **Correct with real-world mail.** RFC 2047 headers decoded (`=?UTF-8?B?…?=` → readable text),
@@ -667,7 +668,7 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
   message needs, and this server is what puts that message in front of it. See
   [non-goals](SECURITY.md#explicit-non-goals-what-mailwarden-does-not-defend-against).
 - **One outbound host, no model-chosen URL.** The `unsubscribe` tool is the only code path that
-  contacts a non-Google host. Its endpoint is read from the message's `List-Unsubscribe` header —
+  contacts a host other than the mailbox's own (Google, or the configured IMAP server). Its endpoint is read from the message's `List-Unsubscribe` header —
   never from a tool argument — the request body is fixed and the response body is discarded, so it
   cannot become a data channel. https/default-port only, redirects re-validated, and any hop resolving
   to a private, loopback, link-local or metadata address is refused. See
@@ -730,7 +731,8 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
   (invisible ASCII smuggling), and it applies to `structuredContent` as well as the text copy — a
   client reading the machine-readable half gets the same sanitized content.
 - **Live API, no copy.** No mailbox mirror or search index is stored anywhere. The only local state
-  is your OAuth token in `~/.mailwarden/` — and, only if you turn it on with `MAILWARDEN_JOURNAL=1`,
+  is your OAuth token in `~/.mailwarden/` (for an IMAP mailbox, its account file there and its
+  password in the OS keystore instead; see [IMAP mailboxes](#imap-mailboxes-experimental)) — and, only if you turn it on with `MAILWARDEN_JOURNAL=1`,
   a journal of the label changes mailwarden made, so `undo_since` can take them back in a later
   conversation. It holds message, thread and label ids, a time and a tool name: no subject, no
   sender, no text. Entries go after 30 days.
@@ -1072,10 +1074,13 @@ an archive and a trash folder, and whether SPF, DKIM and DMARC will be read.
 
 The read tools work as they do for Gmail. Folders and flags appear as labels: `INBOX`, the folder
 the server marks as archive as no label at all (archived, as in Gmail), trash and spam left out of a
-search unless the query names them, `UNREAD` for a message without `\Seen`, `STARRED` for
-`\Flagged`, every other folder and keyword as a user label. A message keeps its id when it moves
-between folders. `--authserv-id` names the provider's `Authentication-Results` stamp; only that
-report is read for SPF, DKIM and DMARC.
+search unless the query names them, `UNREAD` for a message without `\Seen` (outside the sent and
+drafts folders), `STARRED` for `\Flagged`, every other folder and keyword as a user label. A
+message keeps its id when it moves between folders, as long as it carries a Message-ID that no
+other message in the mailbox shares. `--authserv-id` names the provider's `Authentication-Results`
+stamp; only that report is read for SPF, DKIM and DMARC, and without it none is. That trust rests
+on the provider removing forged reports under its own id from incoming mail: measured for GMX on
+23 December 2026 (a forged `gmx.net` report did not arrive), not for other providers.
 
 Reading changes nothing: every command passes an allowlist, folders are opened with `EXAMINE` and
 messages fetched with `BODY.PEEK`, so nothing is marked read. Searching for free words runs on the
@@ -1085,17 +1090,27 @@ is refused above 200 candidates.
 Every tool call opens its own connection and reads every folder's flags anew, so read state, stars
 and folders are always the server's. What IMAP never changes (a message's headers, date, size and
 structure) stays in the server process's memory after the first call, never on disk, so a later
-call fetches whole only the mail that arrived or moved since. When the server refuses the login,
-mailwarden does not send the same password again for ten minutes, so an agent's repeated calls do
-not pile up failed logins until the provider locks the account; a password stored anew with
-`--imap-setup` is tried at once.
+call fetches headers only for the mail that arrived or moved since (a folder whole again after its
+UIDVALIDITY changed or more than 500 messages arrived). When the server refuses the login, the
+running server does not send the same password again for ten minutes, so an agent's repeated calls
+do not pile up failed logins until the provider locks the account; a password stored anew with
+`--imap-setup` is tried at once. The pause lives in that process: a restart, `--check` or a
+`--sweep` run tries the password again.
+
+What this means for the security notes above: the IMAP server takes Google's place as the one host
+the mailbox is reached at (TLS, port 993 by default). That connection does not pass `src/egress.ts`,
+which guards Google's API; the IMAP command allowlist in `src/imap/protocol.ts` guards it instead.
+The password stays in the OS keystore (`MAILWARDEN_KEYSTORE` does not apply to it), host and user
+in `~/.mailwarden/imap.<name>.json`. The headers kept in memory include subjects and addresses.
 
 With `manage`, the label tools change the mailbox the IMAP way. Read state and stars are the flags
 `\Seen` and `\Flagged`; a label mailwarden creates (`ToDo`, the snooze labels) is a keyword, so the
 message stays where it is, as with a Gmail label. A label that names a place moves the message:
 `archive` moves it to the archive folder, `trash` to the trash folder, `untrash` back to the
 archive (as Gmail does; mail the account sent itself goes back to the sent folder instead,
-where it lay before), adding `INBOX` or a folder's label moves it there. Only a server that
+where it lay before), adding `INBOX` or a folder's label moves it there. A folder is a place, not a
+tag: a message trashed from a user folder loses that folder's label and comes back to the archive,
+not to the folder; its keywords stay. Only a server that
 offers `MOVE` is changed this way; mailwarden never falls back to copying and deleting, never sends
 `EXPUNGE` and never sets `\Deleted`. One thing differs from Gmail: many providers empty the trash
 folder on their own schedule (GMX lets you set it per folder), so a message in the trash is
@@ -1123,10 +1138,11 @@ those rules come from).
 |---|---|
 | `MAILWARDEN_DIR` | config dir (default `~/.mailwarden`) |
 | `MAILWARDEN_CREDENTIALS` | path to `credentials.json` |
+| `MAILWARDEN_IMAP` | serve the IMAP account set up with `--imap-setup <name>` instead of Gmail. See [IMAP mailboxes](#imap-mailboxes-experimental) |
 | `MAILWARDEN_ACCOUNT` | select a named account (its token is `token.<name>.json`; names are lower-cased); unset = the default `token.json`. See [Multiple accounts](#multiple-accounts) |
 | `MAILWARDEN_TOKEN_PASSPHRASE` | passphrase → encrypt `token.json` at rest with a key derived from it (AES-256-GCM) instead of a keystore key; takes precedence over the keystore; re-run `--auth` after setting |
-| `MAILWARDEN_KEYSTORE` | `auto` (default): encrypt a new token under a key in the OS keystore wherever one is reachable. `off`: never store a key in the keystore — a new token is then stored with the passphrase, or in plaintext (re-authorizing over a keystore token still removes its now-unused key). `require`: like `auto`, but never plaintext — where no keystore takes the key (and no passphrase is set), `--auth` stops and writes nothing, and `--check` warns. Governs writing only: a token already stored with a keystore key still needs that key |
-| `MAILWARDEN_AUTO_SWEEP` | `1` → snooze sweep at startup + hourly while running (writes labels — needs the `manage` tier's `gmail.messages.modify`; a `read`-only grant can't sweep) |
+| `MAILWARDEN_KEYSTORE` | `auto` (default): encrypt a new token under a key in the OS keystore wherever one is reachable. `off`: never store a key in the keystore (the token key only; an IMAP password always goes there) — a new token is then stored with the passphrase, or in plaintext (re-authorizing over a keystore token still removes its now-unused key). `require`: like `auto`, but never plaintext — where no keystore takes the key (and no passphrase is set), `--auth` stops and writes nothing, and `--check` warns. Governs writing only: a token already stored with a keystore key still needs that key |
+| `MAILWARDEN_AUTO_SWEEP` | `1` → snooze sweep at startup + hourly while running (writes labels — needs the `manage` tier's `gmail.messages.modify`; a `read`-only grant can't sweep). On stdio only; with `MAILWARDEN_IMAP` it sweeps the IMAP mailbox and needs `manage` there too |
 | `MAILWARDEN_DOWNLOAD_DIR` | restrict `download_attachment` and `export_thread` to this directory. Unset, the client picks any path this process can write to — `--http` warns at startup unless the `manage` tier is off |
 | `MAILWARDEN_ATTACH_DIR` | the one folder the `drafts` tier may attach files from (absolute path; a path inside it or relative to it is accepted, nothing outside). Unset, no file can be attached — attachments from the thread still work. A drive root, the home directory or a folder containing it, mailwarden's config folder (`MAILWARDEN_DIR`, and the folder of `credentials.json`) or a folder in or around it (also through a link), and on Windows any path without a drive letter, are refused at startup. mailwarden never writes into it: `download_attachment` and `export_thread` refuse a path there, and a `MAILWARDEN_DOWNLOAD_DIR` that is the same folder or lies inside it stops the start |
 | `MAILWARDEN_CONFIRM` | ask the person at the client before `create_filter`, `unsubscribe`, `bulk_unsubscribe` and a reply draft within its thread act (a draft to any address the thread did not contain is always asked about, unless `MAILWARDEN_DRAFT_CONFIRM=off`), through an MCP elicitation dialog — the answer never passes through the model, so a prompt-injected mail cannot supply it. `ask`: ask where the client supports elicitation, go ahead where it does not. `require`: refuse where it does not. `off` (default): never ask — unattended runs would otherwise fail on a dialog nobody sees. A no is the error `declined_by_user`, and nothing was done. Dry runs are never asked about. Both MCP protocol eras carry the dialog: on 2026-07-28 it comes back as an `input_required` result and the client calls the tool again with the answer, which counts only for the exact question shown (see SECURITY.md). Over `--http` a 2026-07-28 client gets the dialog, from one server process (the answer has to reach the process that asked, so run one instance or route each client to the same one); a 2025 request there reaches a fresh instance that never saw the client's capabilities, so `ask` acts as `off` and `require` refuses |

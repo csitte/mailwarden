@@ -175,6 +175,15 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
     untrash sends the account's own mail (From is the login address) back to the sent folder,
     where it lay before, and everything else to the archive as on Gmail. Nothing is left open.
 
+    Known and left as it is (release check of 23 December 2026, P4): a thread on an IMAP mailbox is
+    the first `References` entry (or `In-Reply-To`), with no subject check as Gmail makes. A mail
+    that names a real conversation's root Message-ID joins that thread, and trashing "the spam
+    thread" would move the real messages too (recoverable, until the provider empties its trash).
+    The sender has to know that Message-ID. Two messages with the same Message-ID take turns at the
+    shared id as they move, so an id handed out earlier can point at the other copy later; labels
+    then land on the wrong one, nothing is deleted. A subject check like Gmail's would close the
+    first; it needs a decision on how near a subject must be.
+
     Measured on 23 December 2026: **GMX strips a forged `Authentication-Results`.** One test mail
     through an outside relay carried two forged reports, one with the authserv-id `gmx.net`, one
     with another id. At GMX neither arrived, only GMX's own report. The same mail sent the same way

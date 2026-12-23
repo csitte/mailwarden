@@ -8,29 +8,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **IMAP mailboxes, reading only (experimental).** `MAILWARDEN_IMAP=<name>` serves an IMAP account
+- **IMAP mailboxes (experimental), read-only by default.** `MAILWARDEN_IMAP=<name>` serves an IMAP account
   (GMX and the like) instead of Gmail, through the same read tools: `search`, `get_thread`,
   `read_attachment`, `list_labels`, `get_profile`, the digest and the subscription list. Folders and
   flags appear as Gmail labels (INBOX, the archive as no label, trash and spam left out of a search
   unless named, unread, starred, other folders and keywords as user labels); a message keeps its id
-  across folders. `mailwarden --imap-setup <name> --host <host> --user <address>` asks for the
+  across folders when its Message-ID is unique in the mailbox. `mailwarden --imap-setup <name> --host <host> --user <address>` asks for the
   (app) password twice, logs in with it once and only then keeps it in the OS keystore. Every IMAP
   command passes an allowlist: folders are opened with EXAMINE and messages fetched with BODY.PEEK,
-  so nothing is marked read; EXPUNGE, DELETE and the `\Deleted` flag are never sent. SPF, DKIM and
+  so nothing is marked read; EXPUNGE, DELETE, COPY, APPEND, CREATE and the `\Deleted` flag are never
+  sent, and a line break outside a counted literal is refused, so no argument can start a second
+  command. SPF, DKIM and
   DMARC are read from the provider's own report when the account names its authserv-id
   (`--authserv-id gmx.net`). Flags are read anew by every call; headers, which IMAP never changes,
-  stay in the process's memory, so a later call fetches whole only new or moved mail. A refused
-  login is not repeated with the same password for ten minutes, so the provider does not lock the
-  account. Without `MAILWARDEN_TOOLS` an IMAP mailbox gets the read tools (the Gmail default holds
+  stay in the process's memory, so a later call fetches headers only for new or moved mail. A
+  refused login is not repeated with the same password for ten minutes by the running server (a
+  restart, `--check` or `--sweep` tries again), and parallel calls wait for the first login instead
+  of each sending the password, so the provider does not lock the account. The provider's report is
+  trusted because it removes forged ones under its id: measured for GMX only. Without `MAILWARDEN_TOOLS` an IMAP mailbox gets the read tools (the Gmail default holds
   `filters` and stopped the start). `--check` with `MAILWARDEN_IMAP` set checks the account file,
-  the keystore password, one read-only login, `MOVE`, the archive and trash folders and the
-  authserv-id.
+  the keystore password, one read-only login, `MOVE`, search with non-ASCII words, the archive and
+  trash folders and the authserv-id.
 - **IMAP mailboxes can be changed with the `manage` tier.** Read state and stars are flags, a label
   mailwarden creates (`ToDo`, snooze) is a keyword (one made with `create_label` is known to later
   calls of the same server before any mail carries it), and a label that names a place moves the message:
   archive to the server's archive folder, trash to its trash folder, untrash back to the archive
-  (the account's own sent mail back to the sent folder), INBOX back to the inbox. Only with `MOVE`; never copy-and-delete, never `EXPUNGE` or `\Deleted`.
-  Snooze, unsnooze and the sweep work as on Gmail, `--sweep` included (with `MAILWARDEN_IMAP` set). A
+  (the account's own sent mail back to the sent folder; a message trashed from a user folder does
+  not return there, keywords stay), INBOX back to the inbox. Only with `MOVE`; never
+  copy-and-delete, never `EXPUNGE` or `\Deleted`. Snooze, unsnooze and the sweep work as on Gmail,
+  `--sweep` and `MAILWARDEN_AUTO_SWEEP` included (with `MAILWARDEN_IMAP` set). A
   trash folder the provider empties on its own schedule keeps a message for that long, not for
   Gmail's 30 days. `category:` is refused on an IMAP mailbox instead of matching nothing, and
   `list_subscriptions` looks at the last year there instead of Gmail's Promotions.
