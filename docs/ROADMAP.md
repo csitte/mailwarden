@@ -178,10 +178,12 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
       because the default holds `filters`. In IMAP mode the default could be `read`.
     - **`--check` for an IMAP account:** account file, password in the keystore, login, `MOVE`,
       the archive folder.
-    - **Measure whether the provider strips a forged `Authentication-Results`.** GMX puts its own
-      report on top in every inbox mail looked at; whether it removes a header with its own
-      authserv-id that a sender wrote is not measured. If not, the SPF/DKIM/DMARC reading can be
-      forged. Needs a test mail from outside.
+
+    Measured on 23 December 2026: **GMX strips a forged `Authentication-Results`.** One test mail
+    through an outside relay carried two forged reports, one with the authserv-id `gmx.net`, one
+    with another id. At GMX neither arrived, only GMX's own report. The same mail sent the same way
+    to a Gmail mailbox kept both forged reports (below Google's own), so the relay passed them on and
+    GMX removed them. The SPF/DKIM/DMARC reading on a GMX mailbox therefore rests on GMX's report.
 
 Shipped: MCP SDK v2 / spec 2026-07-28 (step 1 in 0.32.0, step 2 in 0.35.0, see
 [`docs/SDK-2-PLAN.md`](SDK-2-PLAN.md)).
