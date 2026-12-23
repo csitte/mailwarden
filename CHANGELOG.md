@@ -43,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The guide's question names what happens on a yes.** It said the client file "is copied"; since
   0.38.0 the guide saves the content it checked, and the question, README and setup guide now say so.
 
+### Security
+- **`hono` below 4.13.26** (one low advisory, reported 23 December 2026: its AWS Lambda adapters put
+  the `Host` header into the request URL unchecked). `hono` arrives through the MCP SDK's HTTP
+  transport; mailwarden loads no Lambda adapter, so the affected code never runs. The lockfile moves
+  to 4.13.28 and the `overrides` floor to `^4.13.26`, so the MCPB bundle, built from the lockfile,
+  cannot fall back below it. `npm audit --omit=dev` reports no vulnerabilities.
+
 
 ## [0.38.0] - 2026-12-19
 
