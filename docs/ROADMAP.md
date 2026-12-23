@@ -170,14 +170,11 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
    created it (`client_user_mismatch` for any other), so several accounts on one client need the
    classic one.
 10. **IMAP, what the review of 22 December 2026 left open.** Built the same day: headers kept in
-    memory across calls, a pause after a refused login. Not built:
+    memory across calls, a pause after a refused login; on 23 December the read tier as the IMAP
+    default and `--check` for an IMAP account. Not built:
     - **Untrash of one's own sent mail.** It goes back to the archive, as on Gmail; on IMAP it was
       in the sent folder before. Back to the sent folder when the sender is the account itself?
       Needs a decision.
-    - **The default tiers with `MAILWARDEN_IMAP`.** Without `MAILWARDEN_TOOLS` the start fails,
-      because the default holds `filters`. In IMAP mode the default could be `read`.
-    - **`--check` for an IMAP account:** account file, password in the keystore, login, `MOVE`,
-      the archive folder.
 
     Measured on 23 December 2026: **GMX strips a forged `Authentication-Results`.** One test mail
     through an outside relay carried two forged reports, one with the authserv-id `gmx.net`, one

@@ -1065,8 +1065,10 @@ npx mailwarden --imap-setup gmx --host imap.gmx.net --user you@gmx.net --authser
 
 It asks for the password twice, logs in with it once, and only then keeps it in the OS keystore
 (the account's host and user go to `~/.mailwarden/imap.gmx.json`). Then start the server with
-`MAILWARDEN_IMAP=gmx` and `MAILWARDEN_TOOLS=read` (or `read,manage` to let it change the
-mailbox) in its environment.
+`MAILWARDEN_IMAP=gmx` in its environment. It serves the read tools; add `MAILWARDEN_TOOLS=read,manage`
+to let it change the mailbox. `MAILWARDEN_IMAP=gmx npx mailwarden --check` checks the setup: the
+account file, the password in the keystore, one read-only login, whether the server offers `MOVE`,
+an archive and a trash folder, and whether SPF, DKIM and DMARC will be read.
 
 The read tools work as they do for Gmail. Folders and flags appear as labels: `INBOX`, the folder
 the server marks as archive as no label at all (archived, as in Gmail), trash and spam left out of a

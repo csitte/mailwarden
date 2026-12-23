@@ -281,7 +281,7 @@ export function reportExitCode(checks: DoctorCheck[]): number {
   return checks.some((c) => c.status === "fail") ? 1 : 0;
 }
 
-const ICON: Record<CheckStatus, string> = { ok: "✓", warn: "!", fail: "✗" };
+export const ICON: Record<CheckStatus, string> = { ok: "✓", warn: "!", fail: "✗" };
 
 /** Run all checks against the real environment, print the report, return an exit code. */
 export async function runDoctor(): Promise<number> {

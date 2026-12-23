@@ -18,6 +18,7 @@ import { Gmail } from "./gmail.js";
 import { sweepSnoozed } from "./snooze.js";
 import { enterImapMode, gmailClient } from "./source.js";
 import { imapAccountName, loadImapAccount, readSetupArgs, runImapSetup } from "./imap/config.js";
+import { applyImapToolDefault, resolveImapTiers, runImapDoctor } from "./imap/doctor.js";
 import { setTrustedAuthservId } from "./authentication.js";
 import { startHttp } from "./http.js";
 import { resolveEnabledTiers, scopeGapMessage, serverInstructions } from "./tiers.js";
@@ -162,17 +163,19 @@ async function main(): Promise<void> {
   // anything reads a Google token, so such a run never opens one.
   const imapName = imapAccountName(process.env);
   if (imapName !== undefined) {
-    if (mode !== "serve" && mode !== "http" && mode !== "sweep") {
-      throw new CliError(`MAILWARDEN_IMAP serves an IMAP mailbox; --auth, --check and --revoke are for Gmail. Unset MAILWARDEN_IMAP for them.`);
+    if (mode !== "serve" && mode !== "http" && mode !== "sweep" && mode !== "check") {
+      throw new CliError(`MAILWARDEN_IMAP serves an IMAP mailbox; --auth and --revoke are for Gmail. Unset MAILWARDEN_IMAP for them.`);
     }
     if (accountArg !== undefined || process.env.MAILWARDEN_ACCOUNT) {
       throw new CliError("MAILWARDEN_IMAP and MAILWARDEN_ACCOUNT name two different mailboxes; set only one.");
     }
-    const imapTiers = resolveEnabledTiers(process.env);
-    const unsupportedTiers = [...imapTiers].filter((t) => t !== "read" && t !== "manage");
-    if (unsupportedTiers.length) {
-      throw new CliError(`An IMAP mailbox offers the read and manage tiers; remove ${unsupportedTiers.join(", ")} from MAILWARDEN_TOOLS (for example MAILWARDEN_TOOLS=read,manage).`);
+    if (mode === "check") {
+      process.exitCode = await runImapDoctor(imapName);
+      return;
     }
+    // No MAILWARDEN_TOOLS: the read tier (the Gmail default holds filters, which IMAP lacks).
+    applyImapToolDefault(process.env);
+    const imapTiers = resolveImapTiers(process.env);
     const imapAccount = loadImapAccount(imapName);
     enterImapMode(imapName, imapAccount, imapTiers.has("manage"));
     setTrustedAuthservId(imapAccount.authservId);
