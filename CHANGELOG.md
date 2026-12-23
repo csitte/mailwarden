@@ -28,8 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **IMAP mailboxes can be changed with the `manage` tier.** Read state and stars are flags, a label
   mailwarden creates (`ToDo`, snooze) is a keyword (one made with `create_label` is known to later
   calls of the same server before any mail carries it), and a label that names a place moves the message:
-  archive to the server's archive folder, trash to its trash folder, untrash back to the archive,
-  INBOX back to the inbox. Only with `MOVE`; never copy-and-delete, never `EXPUNGE` or `\Deleted`.
+  archive to the server's archive folder, trash to its trash folder, untrash back to the archive
+  (the account's own sent mail back to the sent folder), INBOX back to the inbox. Only with `MOVE`; never copy-and-delete, never `EXPUNGE` or `\Deleted`.
   Snooze, unsnooze and the sweep work as on Gmail, `--sweep` included (with `MAILWARDEN_IMAP` set). A
   trash folder the provider empties on its own schedule keeps a message for that long, not for
   Gmail's 30 days. `category:` is refused on an IMAP mailbox instead of matching nothing, and

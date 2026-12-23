@@ -462,6 +462,35 @@ describe("IMAP mailbox, changing it", () => {
     expect(where(folders, "Beleg")!.folder).toBe("Archiv");
   });
 
+  it("untrashes the account's own sent mail into the sent folder, a reply in the thread into the archive", async () => {
+    const folders = mailbox();
+    const own = rawMessage([`From: Me <ME@gmx.example>`, `To: s@example.com`, `Subject: Angebot`, `Message-ID: <s1@x>`, `Date: Mon, 14 Dec 2026 09:00:00 +0000`, "", "offer", ""]);
+    folders.push({ name: "Gesendet", attrs: ["\\Sent"], messages: [{ uid: 5, flags: ["\\Seen"], internalDate: "14-Dec-2026 09:00:00 +0000", raw: own }] });
+    folders[0].messages.push({ uid: 13, flags: ["\\Seen"], internalDate: "16-Dec-2026 10:00:00 +0000", raw: msg("s2@x", "Re: Angebot", ["References: <s1@x>"]) });
+    const fake = fakeImap({ folders });
+    const api = writable(fake.connector).api();
+    const tid = await threadOf(api, "subject:Angebot -subject:Re");
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { addLabelIds: ["TRASH"] } });
+    expect(where(folders, "Angebot")!.folder).toBe("Gel&APY-scht");
+    expect(where(folders, "Re: Angebot")!.folder).toBe("Gel&APY-scht");
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { removeLabelIds: ["TRASH"] } });
+    expect(where(folders, "Angebot")!.folder).toBe("Gesendet");
+    expect(where(folders, "Re: Angebot")!.folder).toBe("Archiv");
+    const t = (await api.users.threads.get({ userId: "me", id: tid, format: "minimal" })).data;
+    expect(t.messages!.map((m) => m.labelIds)).toEqual([["SENT"], []]);
+  });
+
+  it("untrashes the account's own mail into the archive when the server marks no sent folder", async () => {
+    const folders = mailbox();
+    const own = rawMessage([`From: me@gmx.example`, `To: s@example.com`, `Subject: Notiz`, `Message-ID: <n1@x>`, `Date: Mon, 14 Dec 2026 09:00:00 +0000`, "", "note", ""]);
+    folders[2].messages.push({ uid: 10, flags: ["\\Seen"], internalDate: "14-Dec-2026 09:00:00 +0000", raw: own });
+    const fake = fakeImap({ folders });
+    const api = writable(fake.connector).api();
+    const tid = await threadOf(api, "subject:Notiz");
+    await api.users.threads.modify({ userId: "me", id: tid, requestBody: { removeLabelIds: ["TRASH"] } });
+    expect(where(folders, "Notiz")!.folder).toBe("Archiv");
+  });
+
   it("keeps a new label as a keyword on the message, which stays in its folder", async () => {
     const folders = mailbox();
     const fake = fakeImap({ folders });

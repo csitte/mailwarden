@@ -1094,7 +1094,8 @@ With `manage`, the label tools change the mailbox the IMAP way. Read state and s
 `\Seen` and `\Flagged`; a label mailwarden creates (`ToDo`, the snooze labels) is a keyword, so the
 message stays where it is, as with a Gmail label. A label that names a place moves the message:
 `archive` moves it to the archive folder, `trash` to the trash folder, `untrash` back to the
-archive (as Gmail does), adding `INBOX` or a folder's label moves it there. Only a server that
+archive (as Gmail does; mail the account sent itself goes back to the sent folder instead,
+where it lay before), adding `INBOX` or a folder's label moves it there. Only a server that
 offers `MOVE` is changed this way; mailwarden never falls back to copying and deleting, never sends
 `EXPUNGE` and never sets `\Deleted`. One thing differs from Gmail: many providers empty the trash
 folder on their own schedule (GMX lets you set it per folder), so a message in the trash is

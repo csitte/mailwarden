@@ -25,6 +25,7 @@ import { asksForTrashOrSpam, matchesQuery, parseQuery, type QueryContext, type S
 import { ImapCommandError, ImapSession, type Connector, type ImapCredential, type ImapEndpoint } from "./client.js";
 import { filenamesFromStructure, headerParam, headerValue, parseHeaders, snippetFrom, toPayload, type Header, type ParsedLeaf } from "./mime.js";
 import { asText, decodeMailboxName, pairs, parseValues, quoted, type ImapValue } from "./protocol.js";
+import { addressOf } from "../signals.js";
 
 export interface ImapAccount {
   endpoint: ImapEndpoint;
@@ -716,7 +717,8 @@ export class ImapMailbox {
    * MOVE (a message is in exactly one folder). What Gmail does with a label that names a place:
    * adding TRASH or SPAM moves there (and drops INBOX, as Gmail does); adding INBOX or a folder
    * label moves there; taking off INBOX, TRASH or the current folder's label moves to the archive
-   * folder. Never EXPUNGE, never `\Deleted`: a MOVE is the server's own copy-and-remove, and
+   * folder. One difference from Gmail: the account's own mail that leaves the trash goes back to
+   * the sent folder, where it lay before (Gmail keeps SENT on it, an IMAP folder cannot). Never EXPUNGE, never `\Deleted`: a MOVE is the server's own copy-and-remove, and
    * nothing leaves the mailbox.
    */
   private async modify(msgs: Msg[], add: string[], remove: string[]): Promise<void> {
@@ -726,6 +728,11 @@ export class ImapMailbox {
     const snap = await this.snapshot();
     for (const id of [...add, ...remove]) if (!snap.labels.has(id)) throw httpError(400, `Invalid label: ${id}`);
     const folderOf = (role: Role) => snap.folders.find((f) => f.role === role);
+    // The login is the address on GMX and most servers; where it is not, nothing matches and own
+    // mail goes to the archive like any other.
+    const self = this.account.endpoint.user.toLowerCase();
+    const leaveFor = (m: Msg): Folder | undefined =>
+      (m.folder.role === "trash" && addressOf(headerValue(m.headers, "From")) === self && folderOf("sent")) || folderOf("archive");
     const placeLabels = (ids: string[]) => ids.filter((id) => ["INBOX", "TRASH", "SPAM", "SENT", "DRAFT"].includes(id) || snap.labels.get(id)?.folder);
     const addPlaces = placeLabels(add);
     if (addPlaces.some((id) => id === "SENT" || id === "DRAFT")) throw httpError(400, "SENT and DRAFT cannot be added to a message on an IMAP mailbox.");
@@ -753,7 +760,7 @@ export class ImapMailbox {
       }
       let target: Folder | undefined;
       if (wanted) target = placeFolder(wanted);
-      else if (remove.some((id) => id === m.folder.labelId && m.folder.role !== "sent" && m.folder.role !== "drafts")) target = folderOf("archive");
+      else if (remove.some((id) => id === m.folder.labelId && m.folder.role !== "sent" && m.folder.role !== "drafts")) target = leaveFor(m);
       if (wanted && !target) throw httpError(400, `This IMAP server has no folder for ${wanted}.`);
       if (!wanted && remove.includes(m.folder.labelId ?? "") && !target && m.folder.role !== "sent" && m.folder.role !== "drafts") {
         throw httpError(400, "This IMAP server marks no folder as the archive (\\Archive), so a message cannot leave its folder without going somewhere else.");

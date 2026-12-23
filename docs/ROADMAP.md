@@ -171,10 +171,9 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
    classic one.
 10. **IMAP, what the review of 22 December 2026 left open.** Built the same day: headers kept in
     memory across calls, a pause after a refused login; on 23 December the read tier as the IMAP
-    default and `--check` for an IMAP account. Not built:
-    - **Untrash of one's own sent mail.** It goes back to the archive, as on Gmail; on IMAP it was
-      in the sent folder before. Back to the sent folder when the sender is the account itself?
-      Needs a decision.
+    default and `--check` for an IMAP account; also on 23 December, decided by the maintainer:
+    untrash sends the account's own mail (From is the login address) back to the sent folder,
+    where it lay before, and everything else to the archive as on Gmail. Nothing is left open.
 
     Measured on 23 December 2026: **GMX strips a forged `Authentication-Results`.** One test mail
     through an outside relay carried two forged reports, one with the authserv-id `gmx.net`, one
