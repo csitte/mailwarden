@@ -75,6 +75,8 @@ export function responseText(r: RawResponse): string {
  * `* 12 FETCH`, say). Atoms keep `[...]` sections whole, so `BODY[HEADER.FIELDS (FROM)]` is one
  * atom, and `<0>` partial markers stay on the atom too.
  */
+const SECTION_NAME = /^(BODY|BODY\.PEEK|BINARY|BINARY\.PEEK|BINARY\.SIZE)$/i;
+
 export function parseValues(r: RawResponse): ImapValue[] {
   const stack: ImapValue[][] = [[]];
   const top = () => stack[stack.length - 1];
@@ -109,8 +111,12 @@ export function parseValues(r: RawResponse): ImapValue[] {
         let depth = 0;
         while (p < text.length) {
           const d = text[p];
-          if (d === "[") depth++;
-          else if (d === "]") depth = Math.max(0, depth - 1);
+          // Only a section name (BODY[...], BODY.PEEK[...], BINARY[...]) or a response code opens a
+          // bracket that may hold spaces and parentheses. A `[` inside any other atom is a plain
+          // character: a keyword such as `seen[`, which RFC 3501 allows and another client may set,
+          // would otherwise swallow the rest of the line, and the message with it.
+          if (d === "[" && (depth > 0 || s === "" || SECTION_NAME.test(s))) depth++;
+          else if (d === "]" && depth > 0) depth--;
           else if (depth === 0 && (d === " " || d === "(" || d === ")")) break;
           s += d;
           p++;
@@ -147,19 +153,45 @@ export function asText(v: ImapValue | undefined): string {
  * the socket. The IMAP counterpart of `src/egress.ts`.
  *
  * Never on the list: EXPUNGE and UID EXPUNGE (the hard delete), DELETE (a folder), RENAME, APPEND,
- * COPY, and any STORE of the `\Deleted` flag; SELECT, STORE, MOVE and CREATE only with the write
+ * COPY, CREATE, and any STORE of the `\Deleted` flag; SELECT, STORE and MOVE only with the write
  * set (`read` opens every folder with EXAMINE, which the server keeps read-only itself).
  */
 const READ_COMMANDS = /^(CAPABILITY|NOOP|LOGOUT|LOGIN|AUTHENTICATE (PLAIN|XOAUTH2)|LIST|EXAMINE|UID SEARCH|UID FETCH)( |$)/;
-const WRITE_COMMANDS = /^(SELECT|UID STORE|UID MOVE|CREATE)( |$)/;
+const WRITE_COMMANDS = /^(SELECT|UID STORE|UID MOVE)( |$)/;
 const FETCH_FORM = /^UID FETCH [0-9:,*]+ \((UID|FLAGS|INTERNALDATE|RFC822\.SIZE|BODYSTRUCTURE|BODY\.PEEK\[[^\]]*\](<\d+\.\d+>)?)( (UID|FLAGS|INTERNALDATE|RFC822\.SIZE|BODYSTRUCTURE|BODY\.PEEK\[[^\]]*\](<\d+\.\d+>)?))*\)$/;
 const STORE_FORM = /^UID STORE [0-9:,]+ [+-]FLAGS\.SILENT \(([^)]*)\)$/;
+const QUOTED = String.raw`"(?:[^"\\\r\n]|\\.)*"`;
+const SELECT_FORM = new RegExp(`^SELECT ${QUOTED}$`);
+const MOVE_FORM = new RegExp(`^UID MOVE [0-9:,]+ ${QUOTED}$`);
+
+/**
+ * The command with every counted literal (`{n}` or `{n+}`, CRLF, then n bytes) taken out, so what
+ * is left is the command's own text. Throws when a count runs past the end.
+ */
+function outsideLiterals(command: string): string {
+  const b = Buffer.from(command, "utf8").toString("latin1"); // one character per byte
+  const re = /\{(\d{1,6})\+?\}\r\n/g;
+  let out = "";
+  let p = 0;
+  for (let m = re.exec(b); m; m = re.exec(b)) {
+    out += b.slice(p, m.index);
+    p = m.index + m[0].length + Number(m[1]);
+    if (p > b.length) throw new Error("IMAP command refused: a literal runs past the end of the command");
+    re.lastIndex = p;
+  }
+  return out + b.slice(p);
+}
 
 export type CommandSet = "read" | "write";
 
 /** Throws unless `command` may be sent with the given set. Pure; exported for tests. */
 export function assertAllowed(command: string, set: CommandSet): void {
   const word = command.split(" ", 2).join(" ");
+  // A line break outside a counted literal would end this command and start another one, which
+  // the checks below never saw. Every caller quotes or counts its arguments; this holds without them.
+  if (/[\r\n\0]/.test(outsideLiterals(command))) {
+    throw new Error(`IMAP command refused: a line break or NUL outside a counted literal (${word})`);
+  }
   if (READ_COMMANDS.test(command)) {
     if (command.startsWith("UID FETCH") && !FETCH_FORM.test(command)) {
       throw new Error(`IMAP command refused: only UID, FLAGS, INTERNALDATE, RFC822.SIZE, BODYSTRUCTURE and BODY.PEEK may be fetched (${command.slice(0, 80)})`);
@@ -172,6 +204,8 @@ export function assertAllowed(command: string, set: CommandSet): void {
       if (!m) throw new Error(`IMAP command refused: STORE only as +FLAGS.SILENT or -FLAGS.SILENT (${command.slice(0, 80)})`);
       if (/\\Deleted\b/i.test(m[1])) throw new Error("IMAP command refused: the \\Deleted flag is a hard delete; mailwarden never sets it");
     }
+    if (command.startsWith("SELECT") && !SELECT_FORM.test(command)) throw new Error(`IMAP command refused: SELECT takes one quoted folder name (${command.slice(0, 80)})`);
+    if (command.startsWith("UID MOVE") && !MOVE_FORM.test(command)) throw new Error(`IMAP command refused: MOVE takes UIDs and one quoted folder name (${command.slice(0, 80)})`);
     return;
   }
   throw new Error(`IMAP command refused: ${word} is not on mailwarden's ${set === "read" ? "read-only " : ""}allowlist`);

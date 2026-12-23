@@ -8,7 +8,7 @@ import {
   ResponseSplitter,
 } from "../src/imap/protocol.js";
 import { decodeTransfer, filenamesFromStructure, headerParam, parseHeaders, toPayload, type ParsedLeaf } from "../src/imap/mime.js";
-import { folderRole, ImapMailbox, isLoginRefusal, LOGIN_PAUSE_MS, requiredFreeWords, threadRoot } from "../src/imap/mailbox.js";
+import { folderRole, ImapMailbox, isLoginRefusal, LOGIN_PAUSE_MS, requiredFreeWords, threadRoot, validKeyword } from "../src/imap/mailbox.js";
 import { ImapCommandError, ImapSession } from "../src/imap/client.js";
 import { parseImapConfig, readSetupArgs } from "../src/imap/config.js";
 import { Gmail } from "../src/gmail.js";
@@ -38,6 +38,18 @@ describe("IMAP wire format", () => {
     const [f] = s.push(Buffer.from('* 2 FETCH (BODY[HEADER.FIELDS (FROM SUBJECT)] NIL X "a \\"b\\"")\r\n'));
     expect(pairs(parseValues(f)[3] as never).get("BODY[HEADER.FIELDS (FROM SUBJECT)]")).toBeNull();
     expect(pairs(parseValues(f)[3] as never).get("X")).toBe('a "b"');
+  });
+
+  it("reads a keyword with a bracket as a plain atom, so the rest of the line is not swallowed", () => {
+    // A keyword may carry `[` (RFC 3501 allows it, another client may set one): only a section
+    // name such as BODY[ opens a bracket that may hold spaces.
+    const s = new ResponseSplitter();
+    const [r] = s.push(Buffer.from("* 3 FETCH (UID 9 FLAGS (seen[ \\Seen) BODY.PEEK[HEADER] {5}\r\nabc\r\n)\r\n"));
+    const p = pairs(parseValues(r)[3] as never);
+    expect(p.get("FLAGS")).toEqual(["seen[", "\\Seen"]);
+    expect(p.get("UID")).toBe("9");
+    expect((p.get("BODY.PEEK[HEADER]") as Buffer).toString()).toBe("abc\r\n");
+    expect(validKeyword("seen[")).toBe(false);
   });
 
   it("decodes and encodes modified UTF-7 folder names", () => {
@@ -71,6 +83,20 @@ describe("IMAP allowlist", () => {
     expect(() => assertAllowed("EXPUNGE", "write")).toThrow(/refused/);
     expect(() => assertAllowed("UID EXPUNGE 4", "write")).toThrow(/refused/);
     expect(() => assertAllowed('DELETE "Archiv"', "write")).toThrow(/refused/);
+    // A line break outside a counted literal would start a second command the check never saw.
+    expect(() => assertAllowed('UID SEARCH TEXT "x"\r\nM9 UID EXPUNGE', "read")).toThrow(/line break/);
+    expect(() => assertAllowed('UID MOVE 1 "Archiv"\r\nM9 EXPUNGE', "write")).toThrow(/line break/);
+    expect(() => assertAllowed("UID SEARCH TEXT {3+}\r\nab", "read")).toThrow(/past the end/);
+    // Inside a literal of the right byte count a line break is data, as the server reads it too.
+    expect(() => assertAllowed("UID SEARCH CHARSET UTF-8 TEXT {21+}\r\nü\r\nM99 UID EXPUNGE\r\n", "read")).not.toThrow();
+    expect(() => assertAllowed("UID SEARCH CHARSET UTF-8 TEXT {20+}\r\nü\r\nM99 UID EXPUNGE\r\n", "read")).toThrow(/line break/);
+    expect(() => assertAllowed('UID MOVE 1,2 "Gel&APY-scht"', "write")).not.toThrow();
+    expect(() => assertAllowed('UID MOVE 1 "a" "b"', "write")).toThrow(/MOVE takes/);
+    expect(() => assertAllowed("SELECT INBOX", "write")).toThrow(/SELECT takes/);
+    // Never sent by mailwarden, so not on the list either: the allowlist is as narrow as the code.
+    for (const c of ['CREATE "x"', 'COPY 1 "x"', 'UID COPY 1 "x"', 'APPEND "INBOX" {3}', 'RENAME "a" "b"']) {
+      expect(() => assertAllowed(c, "write")).toThrow(/refused/);
+    }
     expect(() => assertAllowed("UID STORE 1 +FLAGS.SILENT (\\Seen)", "write")).not.toThrow();
     expect(() => assertAllowed("UID STORE 1 FLAGS (\\Seen)", "write")).toThrow(/STORE only/);
   });
@@ -268,6 +294,15 @@ describe("IMAP mailbox behind the Gmail API", () => {
     expect(fake.commands.filter((c) => c.startsWith("UID SEARCH"))).toContain('UID SEARCH TEXT "Diffoniq"');
     // The body was not read for it.
     expect(fake.commands.some((c) => c.includes("BODY.PEEK[]"))).toBe(false);
+  });
+
+  it("sends a non-ASCII free word as a literal counted in bytes, and the server reads that word", async () => {
+    const folders = mailbox();
+    folders[0].messages.push({ uid: 14, flags: [], internalDate: "16-Dec-2026 10:00:00 +0000", raw: msg("g@x", "Gruss", [], "Grüße aus Graz") });
+    const fake = fakeImap({ folders });
+    const hits = (await account(fake.connector).api().users.messages.list({ userId: "me", q: "Grüße" })).data;
+    expect(hits.resultSizeEstimate).toBe(1);
+    expect(fake.commands).toContain('UID SEARCH CHARSET UTF-8 TEXT "Grüße"');
   });
 
   it("only ever examines, never selects, and peeks; one connection per Gmail object", async () => {
@@ -653,10 +688,30 @@ describe("IMAP mailbox, across tool calls (22.12.2026)", () => {
     expect(logins()).toBe(3);
   });
 
+  it("sends a refused password once even when an agent calls in parallel; a good one logs in in parallel", async () => {
+    const fake = fakeImap({ folders: mailbox(), password: "right" });
+    const logins = () => fake.commands.filter((c) => c.startsWith("AUTHENTICATE")).length;
+    const wrong = acct(() => "wrong");
+    const calls = Array.from({ length: 8 }, () => new ImapMailbox(wrong, { connector: fake.connector, idleMs: 5 }).api().users.getProfile({ userId: "me" }));
+    const results = await Promise.allSettled(calls);
+    expect(results.every((r) => r.status === "rejected")).toBe(true);
+    expect(logins()).toBe(1);
+    // Once a password has logged in, calls with it no longer wait for each other.
+    const good = acct(() => "right");
+    await new ImapMailbox(good, { connector: fake.connector, idleMs: 5 }).api().users.getProfile({ userId: "me" });
+    const before = logins();
+    await Promise.all(Array.from({ length: 4 }, () => new ImapMailbox(good, { connector: fake.connector, idleMs: 5 }).api().users.getProfile({ userId: "me" })));
+    expect(logins()).toBe(before + 4);
+  });
+
   it("takes only a refused credential as a reason to pause", () => {
     expect(isLoginRefusal(new ImapCommandError("AUTHENTICATE PLAIN", "NO", "[AUTHENTICATIONFAILED] Authentication failed"))).toBe(true);
     expect(isLoginRefusal(new ImapCommandError("LOGIN", "NO", "invalid password"))).toBe(true);
     expect(isLoginRefusal(new ImapCommandError("AUTHENTICATE PLAIN", "NO", "[UNAVAILABLE] try later"))).toBe(false);
+    // RFC 5530 codes that say nothing about the password: a limit, a lock, a server fault.
+    for (const code of ["LIMIT", "INUSE", "SERVERBUG"]) {
+      expect(isLoginRefusal(new ImapCommandError("AUTHENTICATE PLAIN", "NO", `[${code}] not now`))).toBe(false);
+    }
     expect(isLoginRefusal(new ImapCommandError("AUTHENTICATE PLAIN", "BAD", "syntax"))).toBe(false);
     expect(isLoginRefusal(new ImapCommandError("EXAMINE", "NO", "no such folder"))).toBe(false);
     expect(isLoginRefusal(Object.assign(new Error("connection closed"), { code: "ECONNRESET" }))).toBe(false);

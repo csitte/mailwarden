@@ -48,19 +48,20 @@ export function fakeImap(opts: FakeServerOptions): { connector: Connector; comma
     const duplex: Duplex = new Duplex({
       read() {},
       write(chunk: Buffer, _enc, cb) {
-        pending += chunk.toString("utf8");
+        // One character per byte, so a literal's count is counted in bytes, as a server counts it.
+        pending += chunk.toString("latin1");
+        const utf8 = (bytes: string) => Buffer.from(bytes, "latin1").toString("utf8");
         let eol: number;
         while ((eol = pending.indexOf("\r\n")) >= 0) {
-          let line = pending.slice(0, eol);
+          let line = utf8(pending.slice(0, eol));
           pending = pending.slice(eol + 2);
           // A non-synchronizing literal: its bytes follow the line and the command goes on after.
-          const lit = /\{(\d+)\+\}$/.exec(line);
-          if (lit) {
+          for (let lit = /\{(\d+)\+\}$/.exec(line); lit; lit = /\{(\d+)\+\}$/.exec(line)) {
             const n = Number(lit[1]);
-            line = line.slice(0, -lit[0].length) + JSON.stringify(pending.slice(0, n));
+            line = line.slice(0, -lit[0].length) + JSON.stringify(utf8(pending.slice(0, n)));
             const rest = pending.slice(n);
             const eol2 = rest.indexOf("\r\n");
-            line += rest.slice(0, eol2);
+            line += utf8(rest.slice(0, eol2));
             pending = rest.slice(eol2 + 2);
           }
           handle(line);

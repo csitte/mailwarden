@@ -193,6 +193,10 @@ async function main(): Promise<void> {
     }
     serveOnStdio();
     console.error(`mailwarden MCP server running on stdio — IMAP account "${imapName}"${imapTiers.has("manage") ? "" : ", read-only"}.`);
+    if (process.env.MAILWARDEN_AUTO_SWEEP === "1") {
+      if (imapTiers.has("manage")) autoSweep(gmailClient);
+      else console.error("mailwarden: MAILWARDEN_AUTO_SWEEP is on but the IMAP mailbox is served read-only, so no sweep runs. Add manage to MAILWARDEN_TOOLS.");
+    }
     return;
   }
 
@@ -337,16 +341,21 @@ async function main(): Promise<void> {
           "the hourly snooze sweep will fail. Re-run `mailwarden --auth` with the manage tier enabled.",
       );
     }
-    const sweep = async () => {
-      try {
-        await sweepSnoozed(new Gmail(await getAuth(false)));
-      } catch (err) {
-        console.error("auto-sweep error:", err);
-      }
-    };
-    void sweep();
-    setInterval(sweep, 60 * 60 * 1000).unref(); // don't keep a closing server alive
+    autoSweep(async () => new Gmail(await getAuth(false)));
   }
+}
+
+/** The snooze sweep once now (the first hourly tick would be an hour away), then every hour. */
+function autoSweep(client: () => Promise<Gmail>): void {
+  const sweep = async () => {
+    try {
+      await sweepSnoozed(await client());
+    } catch (err) {
+      console.error("auto-sweep error:", err);
+    }
+  };
+  void sweep();
+  setInterval(sweep, 60 * 60 * 1000).unref(); // don't keep a closing server alive
 }
 
 main().catch((err) => {

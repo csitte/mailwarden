@@ -151,19 +151,28 @@ export const LOGIN_PAUSE_MS = 10 * 60_000;
 /** The last refused login by account: a hash of the credential (memory only), until when, and why. */
 const refusedLogins = new WeakMap<ImapAccount, { fingerprint: string; until: number; serverText: string }>();
 
+/**
+ * The credential each account last logged in with (its hash), and the queue logins wait in until
+ * one is known to work. Every tool call has its own connection, and an agent runs read calls in
+ * parallel: without the queue eight calls with a wrong password would send it eight times before
+ * the first refusal was recorded. A credential that has logged in skips the queue.
+ */
+const loggedInWith = new WeakMap<ImapAccount, string>();
+const loginQueue = new WeakMap<ImapAccount, Promise<void>>();
+
 const fingerprintOf = (c: ImapCredential) => hex16(`login:${c.kind}:${c.kind === "password" ? c.secret : c.accessToken}`);
 
 /**
  * Whether an error is the server refusing the credential: NO to LOGIN or AUTHENTICATE, unless the
- * server says it is unavailable for now (RFC 5530 `[UNAVAILABLE]`), which is no verdict on the
- * password. Pure; exported for tests.
+ * server's RFC 5530 code says it is no verdict on the password (`[UNAVAILABLE]`, `[LIMIT]`,
+ * `[INUSE]`, `[SERVERBUG]`). Pure; exported for tests.
  */
 export function isLoginRefusal(e: unknown): e is ImapCommandError {
   return (
     e instanceof ImapCommandError &&
     e.status === "NO" &&
     /^(LOGIN|AUTHENTICATE)\b/.test(e.command) &&
-    !/^\s*\[UNAVAILABLE\]/i.test(e.serverText)
+    !/^\s*\[(UNAVAILABLE|LIMIT|INUSE|SERVERBUG)\]/i.test(e.serverText)
   );
 }
 
@@ -172,7 +181,7 @@ export function isLoginRefusal(e: unknown): e is ImapCommandError {
  * backslash, percent, asterisk or bracket, and not a system flag. Pure; exported for tests.
  */
 export function validKeyword(name: string): boolean {
-  return /^[\x21-\x7e]+$/.test(name) && !/[(){}"\\%*\]]/.test(name) && !name.startsWith("\\") && name.length <= 100;
+  return /^[\x21-\x7e]+$/.test(name) && !/[(){}"\\%*[\]]/.test(name) && !name.startsWith("\\") && name.length <= 100;
 }
 
 /** Which role a LIST line's attributes and name give a folder. Pure; exported for tests. */
@@ -308,28 +317,19 @@ export class ImapMailbox {
     }
     this.opening ??= (async () => {
       const credential = await this.account.credential();
-      const now = (this.opts.now ?? Date.now)();
       const fingerprint = fingerprintOf(credential);
-      const refused = refusedLogins.get(this.account);
-      if (refused && refused.fingerprint === fingerprint && now < refused.until) {
-        const minutes = Math.ceil((refused.until - now) / 60_000);
-        throw new Error(
-          `IMAP ${this.account.endpoint.host}: the server refused this login (${refused.serverText.slice(0, 120)}). ` +
-            `mailwarden does not send the same credential again for ${minutes} more minute(s), so the provider does not lock the account. ` +
-            `Store the right password with --imap-setup (it is tried at once), or restart the server.`,
-        );
+      let release = () => {};
+      if (loggedInWith.get(this.account) !== fingerprint) {
+        const before = loginQueue.get(this.account) ?? Promise.resolve();
+        const mine = new Promise<void>((r) => (release = r));
+        loginQueue.set(this.account, before.then(() => mine));
+        await before;
       }
-      const s = new ImapSession(this.account.endpoint, { set: this.opts.writable ? "write" : "read", connector: this.opts.connector });
-      // A failed login leaves the connection open; close it, or it holds the process (a `--sweep`
-      // run) until the server gives up on it.
-      await s.open(credential).catch(async (e: unknown) => {
-        await s.close();
-        if (isLoginRefusal(e)) refusedLogins.set(this.account, { fingerprint, until: now + LOGIN_PAUSE_MS, serverText: e.serverText });
-        throw e;
-      });
-      refusedLogins.delete(this.account);
-      this.session = s;
-      return s;
+      try {
+        return await this.login(credential, fingerprint);
+      } finally {
+        release();
+      }
     })();
     try {
       return await this.opening;
@@ -337,6 +337,35 @@ export class ImapMailbox {
       this.opening = undefined;
       throw e;
     }
+  }
+
+  /** One login, unless the same credential was refused a moment ago. Called in `conn`'s queue. */
+  private async login(credential: ImapCredential, fingerprint: string): Promise<ImapSession> {
+    const now = (this.opts.now ?? Date.now)();
+    const refused = refusedLogins.get(this.account);
+    if (refused && refused.fingerprint === fingerprint && now < refused.until) {
+      const minutes = Math.ceil((refused.until - now) / 60_000);
+      throw new Error(
+        `IMAP ${this.account.endpoint.host}: the server refused this login (${refused.serverText.slice(0, 120)}). ` +
+          `mailwarden does not send the same credential again for ${minutes} more minute(s), so the provider does not lock the account. ` +
+          `A different password stored with --imap-setup is tried at once; the same one again after the pause or a restart.`,
+      );
+    }
+    const s = new ImapSession(this.account.endpoint, { set: this.opts.writable ? "write" : "read", connector: this.opts.connector });
+    // A failed login leaves the connection open; close it, or it holds the process (a `--sweep`
+    // run) until the server gives up on it.
+    await s.open(credential).catch(async (e: unknown) => {
+      await s.close();
+      if (isLoginRefusal(e)) {
+        refusedLogins.set(this.account, { fingerprint, until: now + LOGIN_PAUSE_MS, serverText: e.serverText });
+        loggedInWith.delete(this.account);
+      }
+      throw e;
+    });
+    refusedLogins.delete(this.account);
+    loggedInWith.set(this.account, fingerprint);
+    this.session = s;
+    return s;
   }
 
   /** Runs one API call; the connection closes once no call has run for `idleMs`. */
