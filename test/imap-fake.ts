@@ -22,7 +22,8 @@ export interface FakeFolder {
 
 export interface FakeServerOptions {
   folders: FakeFolder[];
-  password?: string;
+  /** The password the server takes; a function lets a test change it while the server runs. */
+  password?: string | (() => string);
   capabilities?: string;
   /** Drops the connection, unanswered, when a command matches (once per connection). */
   dropOn?: (command: string, connection: number) => boolean;
@@ -86,7 +87,8 @@ export function fakeImap(opts: FakeServerOptions): { connector: Connector; comma
       }
       if (cmd.startsWith("AUTHENTICATE PLAIN ")) {
         const [, , pw] = Buffer.from(cmd.slice(19), "base64").toString("utf8").split("\0");
-        return pw === (opts.password ?? "pw") ? ok() : send(`${tag} NO authentication failed\r\n`);
+        const want = typeof opts.password === "function" ? opts.password() : (opts.password ?? "pw");
+        return pw === want ? ok() : send(`${tag} NO authentication failed\r\n`);
       }
       if (cmd === "LOGOUT") {
         send("* BYE bye\r\n");

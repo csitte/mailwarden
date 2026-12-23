@@ -152,13 +152,13 @@ export const LOGIN_PAUSE_MS = 10 * 60_000;
 const refusedLogins = new WeakMap<ImapAccount, { fingerprint: string; until: number; serverText: string }>();
 
 /**
- * The credential each account last logged in with (its hash), and the queue logins wait in until
- * one is known to work. Every tool call has its own connection, and an agent runs read calls in
- * parallel: without the queue eight calls with a wrong password would send it eight times before
- * the first refusal was recorded. A credential that has logged in skips the queue.
+ * The login running for each account, if one is: the hash of its credential and its outcome. Every
+ * tool call has its own connection, and an agent runs read calls in parallel. A call that finds a
+ * login with the same credential under way waits for it: when it fails, the call fails with it, so
+ * a wrong or revoked password reaches the server once, not once per call; when it succeeds, the
+ * waiting calls log in together. Present only while that login runs.
  */
-const loggedInWith = new WeakMap<ImapAccount, string>();
-const loginQueue = new WeakMap<ImapAccount, Promise<void>>();
+const loginsUnderWay = new WeakMap<ImapAccount, { fingerprint: string; outcome: Promise<void> }>();
 
 const fingerprintOf = (c: ImapCredential) => hex16(`login:${c.kind}:${c.kind === "password" ? c.secret : c.accessToken}`);
 
@@ -318,17 +318,19 @@ export class ImapMailbox {
     this.opening ??= (async () => {
       const credential = await this.account.credential();
       const fingerprint = fingerprintOf(credential);
-      let release = () => {};
-      if (loggedInWith.get(this.account) !== fingerprint) {
-        const before = loginQueue.get(this.account) ?? Promise.resolve();
-        const mine = new Promise<void>((r) => (release = r));
-        loginQueue.set(this.account, before.then(() => mine));
-        await before;
+      const under = loginsUnderWay.get(this.account);
+      if (under?.fingerprint === fingerprint) {
+        await under.outcome;
+        return this.login(credential, fingerprint);
       }
+      const session = this.login(credential, fingerprint);
+      const outcome = session.then(() => undefined);
+      outcome.catch(() => {}); // a failure reaches the waiting calls and this one; none goes unhandled
+      loginsUnderWay.set(this.account, { fingerprint, outcome });
       try {
-        return await this.login(credential, fingerprint);
+        return await session;
       } finally {
-        release();
+        if (loginsUnderWay.get(this.account)?.outcome === outcome) loginsUnderWay.delete(this.account);
       }
     })();
     try {
@@ -339,7 +341,7 @@ export class ImapMailbox {
     }
   }
 
-  /** One login, unless the same credential was refused a moment ago. Called in `conn`'s queue. */
+  /** One login, unless the same credential was refused a moment ago. */
   private async login(credential: ImapCredential, fingerprint: string): Promise<ImapSession> {
     const now = (this.opts.now ?? Date.now)();
     const refused = refusedLogins.get(this.account);
@@ -358,12 +360,10 @@ export class ImapMailbox {
       await s.close();
       if (isLoginRefusal(e)) {
         refusedLogins.set(this.account, { fingerprint, until: now + LOGIN_PAUSE_MS, serverText: e.serverText });
-        loggedInWith.delete(this.account);
       }
       throw e;
     });
     refusedLogins.delete(this.account);
-    loggedInWith.set(this.account, fingerprint);
     this.session = s;
     return s;
   }

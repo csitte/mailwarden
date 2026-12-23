@@ -80,6 +80,9 @@ const SECTION_NAME = /^(BODY|BODY\.PEEK|BINARY|BINARY\.PEEK|BINARY\.SIZE)$/i;
 export function parseValues(r: RawResponse): ImapValue[] {
   const stack: ImapValue[][] = [[]];
   const top = () => stack[stack.length - 1];
+  // For each open list: whether it is a flag list (it follows FLAGS or PERMANENTFLAGS). A flag is
+  // an atom whatever brackets it holds; no section name is ever read inside one.
+  const flagLists: boolean[] = [false];
   r.segments.forEach((seg, i) => {
     let text = seg;
     const hasLiteral = i < r.literals.length;
@@ -91,11 +94,16 @@ export function parseValues(r: RawResponse): ImapValue[] {
         p++;
       } else if (c === "(") {
         const list: ImapValue[] = [];
+        const before = top()[top().length - 1];
         top().push(list);
         stack.push(list);
+        flagLists.push(typeof before === "string" && /^(PERMANENT)?FLAGS$/i.test(before));
         p++;
       } else if (c === ")") {
-        if (stack.length > 1) stack.pop();
+        if (stack.length > 1) {
+          stack.pop();
+          flagLists.pop();
+        }
         p++;
       } else if (c === '"') {
         let s = "";
@@ -111,11 +119,11 @@ export function parseValues(r: RawResponse): ImapValue[] {
         let depth = 0;
         while (p < text.length) {
           const d = text[p];
-          // Only a section name (BODY[...], BODY.PEEK[...], BINARY[...]) or a response code opens a
-          // bracket that may hold spaces and parentheses. A `[` inside any other atom is a plain
-          // character: a keyword such as `seen[`, which RFC 3501 allows and another client may set,
-          // would otherwise swallow the rest of the line, and the message with it.
-          if (d === "[" && (depth > 0 || s === "" || SECTION_NAME.test(s))) depth++;
+          // Only a section name (BODY[...], BODY.PEEK[...], BINARY[...]) outside a flag list opens
+          // a bracket that may hold spaces and parentheses. A `[` anywhere else is a plain
+          // character: a keyword such as `seen[` or `[seen`, which RFC 3501 allows and another
+          // client may set, would otherwise swallow the rest of the line, and the message with it.
+          if (d === "[" && (depth > 0 || (!flagLists[flagLists.length - 1] && SECTION_NAME.test(s)))) depth++;
           else if (d === "]" && depth > 0) depth--;
           else if (depth === 0 && (d === " " || d === "(" || d === ")")) break;
           s += d;

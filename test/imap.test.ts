@@ -52,6 +52,23 @@ describe("IMAP wire format", () => {
     expect(validKeyword("seen[")).toBe(false);
   });
 
+  it("reads keywords that open a bracket or look like a section name as plain flags, in any order", () => {
+    const s = new ResponseSplitter();
+    for (const kw of ["[seen", "body[x", "BODY[HEADER"]) {
+      const [a] = s.push(Buffer.from(`* 1 FETCH (UID 5 FLAGS (\\Seen ${kw}) BODY[HEADER] {3}\r\na:b)\r\n`));
+      const pa = pairs(parseValues(a)[3] as never);
+      expect(pa.get("FLAGS")).toEqual(["\\Seen", kw]);
+      expect((pa.get("BODY[HEADER]") as Buffer).toString()).toBe("a:b");
+      const [b] = s.push(Buffer.from(`* 1 FETCH (FLAGS (${kw} \\Seen) UID 5)\r\n`));
+      const pb = pairs(parseValues(b)[3] as never);
+      expect(pb.get("FLAGS")).toEqual([kw, "\\Seen"]);
+      expect(pb.get("UID")).toBe("5");
+    }
+    // A folder name with brackets stays whole.
+    const [l] = s.push(Buffer.from('* LIST (\\HasNoChildren) "/" [Gmail]/Drafts\r\n'));
+    expect(parseValues(l)[4]).toBe("[Gmail]/Drafts");
+  });
+
   it("decodes and encodes modified UTF-7 folder names", () => {
     expect(decodeMailboxName("Entw&APw-rfe")).toBe("Entwürfe");
     expect(decodeMailboxName("Gel&APY-scht")).toBe("Gelöscht");
@@ -702,6 +719,33 @@ describe("IMAP mailbox, across tool calls (22.12.2026)", () => {
     const before = logins();
     await Promise.all(Array.from({ length: 4 }, () => new ImapMailbox(good, { connector: fake.connector, idleMs: 5 }).api().users.getProfile({ userId: "me" })));
     expect(logins()).toBe(before + 4);
+  });
+
+  it("sends a password that worked before but was revoked since once, not once per parallel call", async () => {
+    let password = "right";
+    const fake = fakeImap({ folders: mailbox(), password: () => password });
+    const logins = () => fake.commands.filter((c) => c.startsWith("AUTHENTICATE")).length;
+    const a = acct(() => "right");
+    await new ImapMailbox(a, { connector: fake.connector, idleMs: 5 }).api().users.getProfile({ userId: "me" });
+    password = "changed in the webmail";
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => new ImapMailbox(a, { connector: fake.connector, idleMs: 5 }).api().users.getProfile({ userId: "me" })));
+    expect(results.every((r) => r.status === "rejected")).toBe(true);
+    expect(logins()).toBe(2);
+  });
+
+  it("lets parallel calls wait for one login and then log in together, not one after another", async () => {
+    const fake = fakeImap({ folders: mailbox() });
+    const logins = () => fake.commands.filter((c) => c.startsWith("AUTHENTICATE")).length;
+    // For each connection: how many logins had been sent when it opened.
+    const openedAfter: number[] = [];
+    const connector: typeof fake.connector = (ep) => {
+      openedAfter.push(logins());
+      return fake.connector(ep);
+    };
+    const a = acct(() => "pw");
+    await Promise.all(Array.from({ length: 6 }, () => new ImapMailbox(a, { connector, idleMs: 5 }).api().users.getProfile({ userId: "me" })));
+    // The first logs in alone; the other five open together once it has, not one after another.
+    expect(openedAfter).toEqual([0, 1, 1, 1, 1, 1]);
   });
 
   it("takes only a refused credential as a reason to pause", () => {

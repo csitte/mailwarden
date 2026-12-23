@@ -33,6 +33,8 @@ describe("tool descriptions on an IMAP mailbox", () => {
     expect(d.get("untrash")).not.toMatch(/user labels are preserved/);
     expect(d.get("get_thread")).toMatch(/the mail provider's own report/);
     expect(d.get("get_thread")).not.toMatch(/only Gmail's own report/);
+    expect(d.get("get_thread")).toMatch(/no report from the mail provider/);
+    expect(d.get("get_thread")).not.toMatch(/report from Gmail/);
   });
 
   it("keep Gmail's wording on Gmail", async () => {
