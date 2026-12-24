@@ -70,18 +70,20 @@ export function responseText(r: RawResponse): string {
   return r.segments.join(" ");
 }
 
+const SECTION_NAME = /^(BODY|BODY\.PEEK|BINARY|BINARY\.PEEK|BINARY\.SIZE)$/i;
+
 /**
  * Reads the values of a response, after its first `skip` words (the `*` and the number of
  * `* 12 FETCH`, say). Atoms keep `[...]` sections whole, so `BODY[HEADER.FIELDS (FROM)]` is one
- * atom, and `<0>` partial markers stay on the atom too.
+ * atom, and `<0>` partial markers stay on the atom too. Response codes (`[UIDVALIDITY 1]`,
+ * `[PERMANENTFLAGS (...)]`) are not read structurally here: they come apart into plain atoms, and
+ * callers that need one read it from the response text.
  */
-const SECTION_NAME = /^(BODY|BODY\.PEEK|BINARY|BINARY\.PEEK|BINARY\.SIZE)$/i;
-
 export function parseValues(r: RawResponse): ImapValue[] {
   const stack: ImapValue[][] = [[]];
   const top = () => stack[stack.length - 1];
-  // For each open list: whether it is a flag list (it follows FLAGS or PERMANENTFLAGS). A flag is
-  // an atom whatever brackets it holds; no section name is ever read inside one.
+  // For each open list: whether it is a flag list (it follows FLAGS). A flag is an atom whatever
+  // brackets it holds; no section name is ever read inside one.
   const flagLists: boolean[] = [false];
   r.segments.forEach((seg, i) => {
     let text = seg;
@@ -97,7 +99,7 @@ export function parseValues(r: RawResponse): ImapValue[] {
         const before = top()[top().length - 1];
         top().push(list);
         stack.push(list);
-        flagLists.push(typeof before === "string" && /^(PERMANENT)?FLAGS$/i.test(before));
+        flagLists.push(typeof before === "string" && /^FLAGS$/i.test(before));
         p++;
       } else if (c === ")") {
         if (stack.length > 1) {
