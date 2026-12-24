@@ -222,9 +222,11 @@ function outsideLiterals(command: string): string {
 const ECHO_RUN = 8;
 
 /**
- * The server's words with every secret taken out: each secret where it appears whole, and any word
- * that holds a run of `ECHO_RUN` characters of one, so a server that echoes the login line, or a
- * cut-off piece of it, does not put the password into an error message. Pure; exported for tests.
+ * The server's words with every secret taken out: each secret where it appears whole, and every
+ * word touched by a run of `ECHO_RUN` characters of one (case ignored, spaces counted, so a cut-off
+ * echo of a password with spaces is caught as well), so a server that echoes the login line, or a
+ * piece of it, does not put the password into an error message. A shorter piece stays: that is the
+ * price of not cutting ordinary words. Pure; exported for tests.
  */
 export function withoutSecrets(text: string, secrets: string[]): string {
   const live = secrets.filter((s) => s.length > 0).sort((a, b) => b.length - a.length);
@@ -234,16 +236,20 @@ export function withoutSecrets(text: string, secrets: string[]): string {
   const code = /^\s*\[[A-Z-]+\]/.exec(text)?.[0] ?? "";
   let out = text.slice(code.length);
   for (const s of live) out = out.split(s).join("[redacted]");
-  return code + out
-    .split(/(\s+)/)
-    .map((word) => {
-      for (let i = 0; i + ECHO_RUN <= word.length; i++) {
-        const run = word.slice(i, i + ECHO_RUN);
-        if (live.some((s) => s.includes(run))) return "[redacted]";
-      }
-      return word;
-    })
-    .join("");
+  const lower = out.toLowerCase();
+  const secretsLower = live.map((s) => s.toLowerCase());
+  const touched = new Array<boolean>(out.length).fill(false);
+  for (let i = 0; i + ECHO_RUN <= lower.length; i++) {
+    const run = lower.slice(i, i + ECHO_RUN);
+    if (secretsLower.some((s) => s.includes(run))) touched.fill(true, i, i + ECHO_RUN);
+  }
+  let result = "";
+  for (const m of out.matchAll(/\S+|\s+/g)) {
+    const from = m.index!;
+    const isWord = !/^\s/.test(m[0]);
+    result += isWord && touched.slice(from, from + m[0].length).includes(true) ? "[redacted]" : m[0];
+  }
+  return code + result;
 }
 
 export type CommandSet = "read" | "write";

@@ -26,7 +26,7 @@ export interface FakeServerOptions {
   password?: string | (() => string);
   capabilities?: string;
   /** Repeats the login line in the NO that refuses it, as a careless server might (review 24.12.2026). */
-  echoLogin?: boolean;
+  echoLogin?: boolean | ((command: string) => string);
   /** Drops the connection, unanswered, when a command matches (once per connection). */
   dropOn?: (command: string, connection: number) => boolean;
   /** The UIDVALIDITY EXAMINE reports; default 1. */
@@ -90,12 +90,12 @@ export function fakeImap(opts: FakeServerOptions): { connector: Connector; comma
       if (cmd.startsWith("AUTHENTICATE PLAIN ")) {
         const [, , pw] = Buffer.from(cmd.slice(19), "base64").toString("utf8").split("\0");
         const want = typeof opts.password === "function" ? opts.password() : (opts.password ?? "pw");
-        return pw === want ? ok() : send(`${tag} NO ${opts.echoLogin ? `[AUTHENTICATIONFAILED] authentication failed: ${cmd}` : "authentication failed"}\r\n`);
+        return pw === want ? ok() : send(`${tag} NO ${opts.echoLogin ? `[AUTHENTICATIONFAILED] authentication failed: ${typeof opts.echoLogin === "function" ? opts.echoLogin(cmd) : cmd}` : "authentication failed"}\r\n`);
       }
       if (cmd.startsWith("LOGIN ")) {
         const pw = JSON.parse(cmd.slice(cmd.indexOf("\" \"") + 2));
         const want = typeof opts.password === "function" ? opts.password() : (opts.password ?? "pw");
-        return pw === want ? ok() : send(`${tag} NO ${opts.echoLogin ? `[AUTHENTICATIONFAILED] authentication failed: ${cmd}` : "authentication failed"}\r\n`);
+        return pw === want ? ok() : send(`${tag} NO ${opts.echoLogin ? `[AUTHENTICATIONFAILED] authentication failed: ${typeof opts.echoLogin === "function" ? opts.echoLogin(cmd) : cmd}` : "authentication failed"}\r\n`);
       }
       if (cmd === "LOGOUT") {
         send("* BYE bye\r\n");

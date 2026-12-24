@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never sent, and a line break outside a counted literal (a `{n}` inside a quoted string is not one)
   is refused, so no argument can start a second command. A server that repeats the login line in
   its refusal does not put the password into an error: the password, its quoted and base64 forms
-  and any word holding a piece of them are cut out of the server's answer. SPF, DKIM and
+  and every word touched by a run of eight or more of their characters (spaces counted, case
+  ignored) are cut out of the server's answer; a shorter piece stays. SPF, DKIM and
   DMARC are read from the provider's own report when the account names its authserv-id
   (`--authserv-id gmx.net`). Flags are read anew by every call; headers, which IMAP never changes,
   stay in the process's memory, so a later call fetches headers only for new or moved mail. A

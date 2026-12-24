@@ -821,6 +821,28 @@ describe("IMAP, what the review of 24.12.2026 found", () => {
     expect(String(e)).not.toContain(secret);
   });
 
+  it("cuts a cut-off echo of a password with spaces, and one in other case (Grok N01, 24.12.2026)", async () => {
+    expect(withoutSecrets("bad abcd efgh ijkl", ["abcd efgh ijkl mnop"])).toBe("bad [redacted] [redacted] [redacted]");
+    expect(withoutSecrets("bad S3CRET-PASSW0", [secret])).toBe("bad [redacted]");
+    // Ordinary words around stay readable.
+    expect(withoutSecrets("[AUTHENTICATIONFAILED] login failed for abcd efgh ijkl", ["abcd efgh ijkl mnop"])).toBe(
+      "[AUTHENTICATIONFAILED] login failed for [redacted] [redacted] [redacted]",
+    );
+    const spaced = "abcd efgh ijkl mnop";
+    const fake = fakeImap({
+      folders: mailbox(),
+      password: "right",
+      capabilities: "IMAP4rev1 SPECIAL-USE MOVE UIDPLUS",
+      echoLogin: (cmd) => cmd.slice(0, cmd.indexOf("mnop")),
+    });
+    const a = { endpoint: { host: "imap.example", port: 993, user: "me@gmx.example" }, credential: async () => ({ kind: "password" as const, secret: spaced }) };
+    const opts = { connector: fake.connector, idleMs: 5, now: () => Date.parse("2026-12-24T10:00:00Z") };
+    const first = await new ImapMailbox(a, opts).api().users.getProfile({ userId: "me" }).catch((e: Error) => e);
+    const second = await new ImapMailbox(a, opts).api().users.getProfile({ userId: "me" }).catch((e: Error) => e);
+    expect(String(second)).toMatch(/refused this login/);
+    for (const e of [first, second]) for (const group of ["abcd", "efgh", "ijkl"]) expect(String(e)).not.toContain(group);
+  });
+
   it("takes a {n} inside a quoted string as text, so a line break after it still ends the command", () => {
     expect(() => assertAllowed('EXAMINE "a{16}\r\nbbbb"\r\nM9 EXPUNGE', "read")).toThrow(/line break/);
     // A real literal after a quoted string still counts.
