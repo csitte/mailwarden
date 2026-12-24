@@ -25,7 +25,7 @@ import { asksForTrashOrSpam, matchesQuery, parseQuery, type QueryContext, type S
 import { ImapCommandError, ImapSession, type Connector, type ImapCredential, type ImapEndpoint } from "./client.js";
 import { filenamesFromStructure, headerParam, headerValue, parseHeaders, snippetFrom, toPayload, type Header, type ParsedLeaf } from "./mime.js";
 import { asText, decodeMailboxName, pairs, parseValues, quoted, type ImapValue } from "./protocol.js";
-import { addressOf } from "../signals.js";
+import { addressesOf } from "../signals.js";
 
 export interface ImapAccount {
   endpoint: ImapEndpoint;
@@ -543,10 +543,13 @@ export class ImapMailbox {
       for (const { stored, flags } of await this.readFolder(s, f, validity)) {
         const { uid, headers } = stored;
         const mid = firstMsgId(headerValue(headers, "Message-ID"));
-        let id = hex16(mid ? `m:${mid}` : `x:${f.name}:${uid}`);
+        // Without a Message-ID only the folder, its UIDVALIDITY and the UID name the message; with the
+        // UIDVALIDITY in it, an id read before the folder was rebuilt cannot name another message.
+        const loc = `${f.name}:${validity}:${uid}`;
+        let id = hex16(mid ? `m:${mid}` : `x:${loc}`);
         if (messages.has(id)) id = hex16(`m:${mid}:${f.name}`);
         // A third copy in the same folder: only the UID tells it apart (it then changes on a move).
-        if (messages.has(id)) id = hex16(`m:${mid}:${f.name}:${uid}`);
+        if (messages.has(id)) id = hex16(`m:${mid}:${loc}`);
         const labelIds: string[] = [];
         if (f.labelId) labelIds.push(f.labelId);
         if (!flags.some((x) => x.toLowerCase() === "\\seen") && f.role !== "sent" && f.role !== "drafts") labelIds.push("UNREAD");
@@ -556,7 +559,7 @@ export class ImapMailbox {
           labels.set(kid, { id: kid, name: k, type: "user", keyword: k });
           labelIds.push(kid);
         }
-        const threadId = hex16(`t:${threadRoot(headers, `${f.name}:${uid}`)}`);
+        const threadId = hex16(`t:${threadRoot(headers, loc)}`);
         const msg: Msg = {
           id,
           threadId,
@@ -760,8 +763,14 @@ export class ImapMailbox {
     // The login is the address on GMX and most servers; where it is not, nothing matches and own
     // mail goes to the archive like any other.
     const self = this.account.endpoint.user.toLowerCase();
+    // Own mail: From names this address and no other. A forged From still passes (measured by the
+    // review of 24.12.2026); it then lies in the sent folder instead of the archive, nothing more.
+    const ownMail = (m: Msg) => {
+      const from = addressesOf(headerValue(m.headers, "From"));
+      return from.length === 1 && from[0] === self;
+    };
     const leaveFor = (m: Msg): Folder | undefined =>
-      (m.folder.role === "trash" && addressOf(headerValue(m.headers, "From")) === self && folderOf("sent")) || folderOf("archive");
+      (m.folder.role === "trash" && ownMail(m) && folderOf("sent")) || folderOf("archive");
     const placeLabels = (ids: string[]) => ids.filter((id) => ["INBOX", "TRASH", "SPAM", "SENT", "DRAFT"].includes(id) || snap.labels.get(id)?.folder);
     const addPlaces = placeLabels(add);
     if (addPlaces.some((id) => id === "SENT" || id === "DRAFT")) throw httpError(400, "SENT and DRAFT cannot be added to a message on an IMAP mailbox.");

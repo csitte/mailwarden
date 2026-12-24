@@ -15,12 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `read_attachment`, `list_labels`, `get_profile`, the digest and the subscription list. Folders and
   flags appear as Gmail labels (INBOX, the archive as no label, trash and spam left out of a search
   unless named, unread, starred, other folders and keywords as user labels); a message keeps its id
-  across folders when its Message-ID is unique in the mailbox. `mailwarden --imap-setup <name> --host <host> --user <address>` asks for the
+  across folders when its Message-ID is unique in the mailbox; one without a Message-ID is named by
+  folder, UIDVALIDITY and UID, so an id read before a folder was rebuilt names no other message. `mailwarden --imap-setup <name> --host <host> --user <address>` asks for the
   (app) password twice, logs in with it once and only then keeps it in the OS keystore. Every IMAP
   command passes an allowlist: folders are opened with EXAMINE and messages fetched with BODY.PEEK,
-  so nothing is marked read; EXPUNGE, DELETE, COPY, APPEND, CREATE and the `\Deleted` flag are never
-  sent, and a line break outside a counted literal is refused, so no argument can start a second
-  command. SPF, DKIM and
+  so nothing is marked read; EXPUNGE, DELETE, RENAME, COPY, APPEND, CREATE and the `\Deleted` flag are
+  never sent, and a line break outside a counted literal (a `{n}` inside a quoted string is not one)
+  is refused, so no argument can start a second command. A server that repeats the login line in
+  its refusal does not put the password into an error: the password, its quoted and base64 forms
+  and any word holding a piece of them are cut out of the server's answer. SPF, DKIM and
   DMARC are read from the provider's own report when the account names its authserv-id
   (`--authserv-id gmx.net`). Flags are read anew by every call; headers, which IMAP never changes,
   stay in the process's memory, so a later call fetches headers only for new or moved mail. A
@@ -35,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mailwarden creates (`ToDo`, snooze) is a keyword (one made with `create_label` is known to later
   calls of the same server before any mail carries it), and a label that names a place moves the message:
   archive to the server's archive folder, trash to its trash folder, untrash back to the archive
-  (the account's own sent mail back to the sent folder; a message trashed from a user folder does
+  (the account's own mail, whose From names the login address and no other, back to the sent folder; a message trashed from a user folder does
   not return there, keywords stay), INBOX back to the inbox. Only with `MOVE`; never
   copy-and-delete, never `EXPUNGE` or `\Deleted`. Snooze, unsnooze and the sweep work as on Gmail,
   `--sweep` and `MAILWARDEN_AUTO_SWEEP` included (with `MAILWARDEN_IMAP` set). A

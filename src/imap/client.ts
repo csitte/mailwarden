@@ -4,7 +4,7 @@
  */
 import tls from "node:tls";
 import type { Duplex } from "node:stream";
-import { assertAllowed, quoted, ResponseSplitter, responseText, type CommandSet, type RawResponse } from "./protocol.js";
+import { assertAllowed, quoted, ResponseSplitter, responseText, withoutSecrets, type CommandSet, type RawResponse } from "./protocol.js";
 
 export interface ImapEndpoint {
   host: string;
@@ -44,6 +44,8 @@ export const tlsConnector: Connector = ({ host, port }) => {
 interface Waiter {
   tag: string;
   shown: string;
+  /** What the command carried that no message may repeat, even when the server echoes it. */
+  secrets: string[];
   untagged: RawResponse[];
   resolve: (r: RawResponse[]) => void;
   reject: (e: Error) => void;
@@ -98,13 +100,14 @@ export class ImapSession {
     const { user } = this.endpoint;
     if (c.kind === "xoauth2") {
       const ir = Buffer.from(`user=${user}\x01auth=Bearer ${c.accessToken}\x01\x01`, "utf8").toString("base64");
-      await this.cmd(`AUTHENTICATE XOAUTH2 ${ir}`, "AUTHENTICATE XOAUTH2");
+      await this.cmd(`AUTHENTICATE XOAUTH2 ${ir}`, "AUTHENTICATE XOAUTH2", [ir, c.accessToken]);
     } else if (this.capabilities.has("AUTH=PLAIN") && this.capabilities.has("SASL-IR")) {
       // The password goes base64-encoded, so quotes, backslashes and non-ASCII need no IMAP quoting.
       const ir = Buffer.from(`\0${user}\0${c.secret}`, "utf8").toString("base64");
-      await this.cmd(`AUTHENTICATE PLAIN ${ir}`, "AUTHENTICATE PLAIN");
+      await this.cmd(`AUTHENTICATE PLAIN ${ir}`, "AUTHENTICATE PLAIN", [ir, c.secret]);
     } else {
-      await this.cmd(`LOGIN ${quoted(user)} ${quoted(c.secret)}`, "LOGIN");
+      const q = quoted(c.secret);
+      await this.cmd(`LOGIN ${quoted(user)} ${q}`, "LOGIN", [c.secret, q.slice(1, -1)]);
     }
     // Servers may announce more after login; ask again rather than trust the greeting's list.
     this.capabilities.clear();
@@ -118,9 +121,10 @@ export class ImapSession {
 
   /**
    * Sends one command and resolves with its untagged responses once the tagged OK arrives.
-   * `shown` replaces the command in any error, so a credential never lands in a message.
+   * `shown` replaces the command in any error, and `secrets` are cut out of the server's answer
+   * (a server may echo the login line in its NO), so a credential never lands in a message.
    */
-  cmd(command: string, shown?: string): Promise<RawResponse[]> {
+  cmd(command: string, shown?: string, secrets: string[] = []): Promise<RawResponse[]> {
     try {
       assertAllowed(command, this.opts.set);
     } catch (e) {
@@ -129,7 +133,7 @@ export class ImapSession {
     if (this.closed || !this.sock) return Promise.reject(netError("IMAP connection is closed", "ECONNRESET"));
     const tag = `M${++this.n}`;
     return new Promise((resolve, reject) => {
-      this.waiters.push({ tag, shown: shown ?? command.split(" ").slice(0, 3).join(" "), untagged: [], resolve, reject });
+      this.waiters.push({ tag, shown: shown ?? command.split(" ").slice(0, 3).join(" "), secrets, untagged: [], resolve, reject });
       this.sock!.write(`${tag} ${command}\r\n`);
     });
   }
@@ -163,7 +167,7 @@ export class ImapSession {
     const rest = first.slice(w.tag.length + 1);
     const status = rest.split(" ", 1)[0].toUpperCase();
     if (status === "OK") w.resolve(w.untagged);
-    else w.reject(new ImapCommandError(w.shown, status === "BAD" ? "BAD" : "NO", rest.slice(status.length + 1)));
+    else w.reject(new ImapCommandError(w.shown, status === "BAD" ? "BAD" : "NO", withoutSecrets(rest.slice(status.length + 1), w.secrets)));
   }
 
   private fail(e: Error): void {

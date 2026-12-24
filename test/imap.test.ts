@@ -6,7 +6,10 @@ import {
   pairs,
   parseValues,
   ResponseSplitter,
+  withoutSecrets,
 } from "../src/imap/protocol.js";
+
+const ECHO = 8; // the run of a secret that counts as an echo (ECHO_RUN in protocol.ts)
 import { decodeTransfer, filenamesFromStructure, headerParam, parseHeaders, toPayload, type ParsedLeaf } from "../src/imap/mime.js";
 import { folderRole, ImapMailbox, isLoginRefusal, LOGIN_PAUSE_MS, requiredFreeWords, threadRoot, validKeyword } from "../src/imap/mailbox.js";
 import { ImapCommandError, ImapSession } from "../src/imap/client.js";
@@ -770,5 +773,85 @@ describe("IMAP session, second line of defense", () => {
     await expect(s.cmd('SELECT "INBOX"')).rejects.toThrow(/read-only allowlist/);
     expect(fake.commands).not.toContain('SELECT "INBOX"');
     await s.close();
+  });
+});
+
+describe("IMAP, what the review of 24.12.2026 found", () => {
+  const secret = "S3cret-Passw0rd";
+  const acct = () => ({
+    endpoint: { host: "imap.example", port: 993, user: "me@gmx.example" },
+    credential: async () => ({ kind: "password" as const, secret }),
+  });
+  const where = (folders: FakeFolder[], subject: string) => {
+    for (const f of folders) for (const m of f.messages) if (m.raw.includes(`Subject: ${subject}\r\n`)) return f.name;
+    return undefined;
+  };
+
+  it("cuts a secret out of the server's words, whole, quoted or as a piece, and keeps the response code", () => {
+    expect(withoutSecrets("[AUTHENTICATIONFAILED] bad: LOGIN \"me\" \"pa\\\"ss-word\"", ["pa\"ss-word", "pa\\\"ss-word"])).toBe(
+      "[AUTHENTICATIONFAILED] bad: LOGIN \"me\" \"[redacted]\"",
+    );
+    const ir = Buffer.from(`\0me@x\0${secret}`, "utf8").toString("base64");
+    expect(withoutSecrets(`[UNAVAILABLE] failed for ${ir.slice(0, 20)}`, [ir, secret])).toBe("[UNAVAILABLE] failed for [redacted]");
+    expect(withoutSecrets("authentication failed", [secret])).toBe("authentication failed");
+    expect(withoutSecrets("x", [])).toBe("x");
+  });
+
+  it("does not put an echoed password into the error, the pause message or a second call (AUTHENTICATE PLAIN)", async () => {
+    const fake = fakeImap({ folders: mailbox(), password: "right", echoLogin: true });
+    const a = acct();
+    const opts = { connector: fake.connector, idleMs: 5, now: () => Date.parse("2026-12-24T10:00:00Z") };
+    const ir = Buffer.from(`\0me@gmx.example\0${secret}`, "utf8").toString("base64");
+    const first = await new ImapMailbox(a, opts).api().users.getProfile({ userId: "me" }).catch((e: Error) => e);
+    expect(String(first)).toMatch(/AUTHENTICATIONFAILED/);
+    expect(fake.commands.some((c) => c.includes(ir))).toBe(true); // the server did get it, and echoed it
+    const second = await new ImapMailbox(a, opts).api().users.getProfile({ userId: "me" }).catch((e: Error) => e);
+    expect(String(second)).toMatch(/refused this login/);
+    for (const e of [first, second]) {
+      expect(String(e)).not.toContain(secret);
+      expect(String(e)).not.toContain(ir.slice(0, ECHO));
+    }
+  });
+
+  it("does not put an echoed password into the error (LOGIN)", async () => {
+    const fake = fakeImap({ folders: mailbox(), password: "right", echoLogin: true, capabilities: "IMAP4rev1 SPECIAL-USE MOVE UIDPLUS" });
+    const e = await new ImapMailbox(acct(), { connector: fake.connector, idleMs: 5 }).api().users.getProfile({ userId: "me" }).catch((x: Error) => x);
+    expect(fake.commands.some((c) => c.startsWith("LOGIN ") && c.includes(secret))).toBe(true);
+    expect(String(e)).toMatch(/authentication failed/);
+    expect(String(e)).not.toContain(secret);
+  });
+
+  it("takes a {n} inside a quoted string as text, so a line break after it still ends the command", () => {
+    expect(() => assertAllowed('EXAMINE "a{16}\r\nbbbb"\r\nM9 EXPUNGE', "read")).toThrow(/line break/);
+    // A real literal after a quoted string still counts.
+    expect(() => assertAllowed('UID SEARCH CHARSET UTF-8 FROM "a{1}" TEXT {3+}\r\nx\r\n', "read")).not.toThrow();
+  });
+
+  it("does not let an id of a mail without Message-ID name another one after UIDVALIDITY changed", async () => {
+    const folders = mailbox();
+    const noId = (subject: string) => rawMessage([`From: s@example.com`, `To: me@gmx.example`, `Subject: ${subject}`, `Date: Mon, 14 Dec 2026 10:00:00 +0000`, "", "x", ""]);
+    folders[0].messages.push({ uid: 5, flags: [], internalDate: "14-Dec-2026 10:00:00 +0000", raw: noId("First") });
+    let validity = 1;
+    const fake = fakeImap({ folders, uidValidity: () => validity, password: secret });
+    const opts = { connector: fake.connector, idleMs: 5, writable: true };
+    const a = acct();
+    const old = (await new ImapMailbox(a, opts).api().users.messages.list({ userId: "me", q: "subject:First" })).data.messages![0].id!;
+    // The folder is rebuilt: a different mail without Message-ID now holds UID 5.
+    validity = 2;
+    folders[0].messages = folders[0].messages.filter((m) => m.uid !== 5);
+    folders[0].messages.push({ uid: 5, flags: [], internalDate: "15-Dec-2026 10:00:00 +0000", raw: noId("Second") });
+    await new ImapMailbox(a, opts).api().users.messages.batchModify({ userId: "me", requestBody: { ids: [old], addLabelIds: ["TRASH"] } }).catch(() => undefined);
+    expect(where(folders, "Second")).toBe("INBOX");
+  });
+
+  it("untrashes a mail whose From names the account and someone else into the archive, not the sent folder", async () => {
+    const folders = mailbox();
+    folders.push({ name: "Gesendet", attrs: ["\\Sent"], messages: [] });
+    const two = rawMessage([`From: me@gmx.example, real@evil.example`, `To: me@gmx.example`, `Subject: Zwei`, `Message-ID: <z1@x>`, `Date: Mon, 14 Dec 2026 09:00:00 +0000`, "", "x", ""]);
+    folders[2].messages.push({ uid: 10, flags: ["\\Seen"], internalDate: "14-Dec-2026 09:00:00 +0000", raw: two });
+    const api = writable(fakeImap({ folders }).connector).api();
+    const id = (await api.users.messages.list({ userId: "me", q: "subject:Zwei", includeSpamTrash: true })).data.messages![0].id!;
+    await api.users.messages.batchModify({ userId: "me", requestBody: { ids: [id], removeLabelIds: ["TRASH"] } });
+    expect(where(folders, "Zwei")).toBe("Archiv");
   });
 });

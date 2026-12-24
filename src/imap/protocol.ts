@@ -176,20 +176,74 @@ const MOVE_FORM = new RegExp(`^UID MOVE [0-9:,]+ ${QUOTED}$`);
 
 /**
  * The command with every counted literal (`{n}` or `{n+}`, CRLF, then n bytes) taken out, so what
- * is left is the command's own text. Throws when a count runs past the end.
+ * is left is the command's own text. Throws when a count runs past the end. A `{n}` inside a
+ * quoted string is text, not a literal: the server ends the command at the first line break there,
+ * so it stays in what is left and the line break with it.
  */
 function outsideLiterals(command: string): string {
   const b = Buffer.from(command, "utf8").toString("latin1"); // one character per byte
-  const re = /\{(\d{1,6})\+?\}\r\n/g;
+  const literal = /\{(\d{1,6})\+?\}\r\n/y;
   let out = "";
+  let inQuote = false;
   let p = 0;
-  for (let m = re.exec(b); m; m = re.exec(b)) {
-    out += b.slice(p, m.index);
-    p = m.index + m[0].length + Number(m[1]);
-    if (p > b.length) throw new Error("IMAP command refused: a literal runs past the end of the command");
-    re.lastIndex = p;
+  while (p < b.length) {
+    const c = b[p];
+    if (inQuote) {
+      if (c === "\\" && p + 1 < b.length) {
+        out += b.slice(p, p + 2);
+        p += 2;
+        continue;
+      }
+      if (c === '"') inQuote = false;
+      out += c;
+      p++;
+      continue;
+    }
+    if (c === '"') {
+      inQuote = true;
+      out += c;
+      p++;
+      continue;
+    }
+    literal.lastIndex = p;
+    const m = literal.exec(b);
+    if (m) {
+      p += m[0].length + Number(m[1]);
+      if (p > b.length) throw new Error("IMAP command refused: a literal runs past the end of the command");
+      continue;
+    }
+    out += c;
+    p++;
   }
-  return out + b.slice(p);
+  return out;
+}
+
+/** How long a run of a secret must be before a word holding it counts as a (partial) echo. */
+const ECHO_RUN = 8;
+
+/**
+ * The server's words with every secret taken out: each secret where it appears whole, and any word
+ * that holds a run of `ECHO_RUN` characters of one, so a server that echoes the login line, or a
+ * cut-off piece of it, does not put the password into an error message. Pure; exported for tests.
+ */
+export function withoutSecrets(text: string, secrets: string[]): string {
+  const live = secrets.filter((s) => s.length > 0).sort((a, b) => b.length - a.length);
+  if (live.length === 0) return text;
+  // A leading response code such as `[UNAVAILABLE]` stays readable: it decides whether a refusal
+  // counts against the password. Only a bare uppercase atom is kept, which no password echo is.
+  const code = /^\s*\[[A-Z-]+\]/.exec(text)?.[0] ?? "";
+  let out = text.slice(code.length);
+  for (const s of live) out = out.split(s).join("[redacted]");
+  return code + out
+    .split(/(\s+)/)
+    .map((word) => {
+      for (let i = 0; i + ECHO_RUN <= word.length; i++) {
+        const run = word.slice(i, i + ECHO_RUN);
+        if (live.some((s) => s.includes(run))) return "[redacted]";
+      }
+      return word;
+    })
+    .join("");
 }
 
 export type CommandSet = "read" | "write";
