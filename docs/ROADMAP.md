@@ -84,13 +84,13 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
 1. **OpenClaw.** The Gmail skills on ClawHub that we checked all send (`steipete/gog`,
    `byungkyu/gmail`, `hith3sh/gmail-email`), and a search found none without a send path, while OpenClaw's own security guide recommends a read-only reader
    agent for mail. Four parts:
-   - **Consent without a browser on the host.** Built, unreleased: `--auth --manual` (see item 6).
-   - **A refusal that names the fix.** Built, unreleased: the refusal for a client without a
+   - **Consent without a browser on the host.** Shipped in 0.37.0: `--auth --manual` (see item 6).
+   - **A refusal that names the fix.** Shipped in 0.37.0: the refusal for a client without a
      dialog (`require`, and the `drafts` dialog) names
      `openclaw config set mcp.apps.enabled true --strict-json`. First built on the URL-mode-only
      refusal, from OpenClaw's source. Measured on 10 December 2026 on OpenClaw 2026.12.4: it offers
      no dialog without the switch and mailwarden's form with it, so the hint moved.
-   - **An OpenClaw section in `docs/SETUP.md`.** Built, unreleased, from OpenClaw's documentation and
+   - **An OpenClaw section in `docs/SETUP.md`.** Shipped in 0.37.0, from OpenClaw's documentation and
      source. Run on 10 December 2026 on OpenClaw 2026.12.4 with `--demo`. Three
      corrections went in: registering, `${VAR}`, and the sandbox allow-list. Still open:
      - a real mailbox;
@@ -101,11 +101,11 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
      published (skills there are MIT-0; publishing is a separate decision).
 2. **README: a suite server can now send our drafts.** `taylorwilsdon/google_workspace_mcp` v2.10.0
    (8 December 2026) sends a stored draft by id. Whoever runs it next to the `drafts` tier should
-   keep its Gmail level below `send`. Built, unreleased: said in that README section and as a limit
+   keep its Gmail level below `send`. Shipped in 0.37.0: said in that README section and as a limit
    of threat 10 in `SECURITY.md`, with `klodr/gmail-mcp`'s `send_draft` beside it.
 3. **Long bulk runs within a client's tool timeout.** OpenClaw aborts a tool call after 60 seconds
    by default. A bulk run or a re-verified search over many threads should return what it finished
-   rather than nothing, or document the limit. Built, unreleased: `MAILWARDEN_CALL_BUDGET` (45 s by
+   rather than nothing, or document the limit. Shipped in 0.37.0: `MAILWARDEN_CALL_BUDGET` (45 s by
    default) stops `bulk_modify`, `undo_bulk_modify`, the `create_filter` sweep and
    `bulk_unsubscribe` and reports what was left. Not covered: the listing and cross-check before a
    bulk write, a step already under way (one quota wait is about 20 s), and `search`, bounded at 100 candidates,
@@ -116,10 +116,10 @@ From the comparison of 9 December 2026, in order of value; noted on Chris' reque
 
 Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungkyu/gmail` skill:
 
-5. **PKCE on `--auth`.** Built, unreleased: an S256 challenge on every consent, the code exchanged
+5. **PKCE on `--auth`.** Shipped in 0.37.0: an S256 challenge on every consent, the code exchanged
    with its verifier (`src/consent.ts`).
-6. **The headless consent of item 1, modelled on `gogcli`.** Its `--manual` mode is built,
-   unreleased, as `--auth --manual`: the run prints the address and takes the pasted redirect
+6. **The headless consent of item 1, modelled on `gogcli`.** Its `--manual` mode shipped in
+   0.37.0 as `--auth --manual`: the run prints the address and takes the pasted redirect
    address through the same path, state and code checks as a callback on the socket. Not built:
    `gogcli`'s `--remote --step 1/2`, which keeps the PKCE state in a 0600 file for ten minutes and
    prints the second command, so that a non-interactive caller (an agent running the command) can
@@ -130,7 +130,7 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
    any account is accepted (`--account` names a file, not an address).
 7. **A fence the content cannot guess.** `gogcli --wrap-untrusted` marks each content field with a
    random id per call and neutralises chat-template tokens (`<|im_start|>`, `[INST]`) inside it
-   (`internal/outfmt/untrusted.go`). Built, unreleased. Weighed on 10 December 2026: the nonce adds
+   (`internal/outfmt/untrusted.go`). Shipped in 0.37.0. Weighed on 10 December 2026: the nonce adds
    a little, since our defang caught only the exact closing tag and a model also reads near misses
    (`< /untrusted-tool-output>`) as one; the fence now opens and closes with a random id per call.
    The tokens add more, for a local model whose tokenizer parses them out of text; they are defanged
@@ -148,7 +148,7 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
 9. **Onboarding.** `byungkyu/gmail` (40,000 downloads) needs no Google Cloud project, because the
    vendor's own verified app holds every user's token and all mail passes its gateway. That is the
    price we will not pay, but the first steps can be shorter: `--demo` first, a guided setup with
-   direct Cloud Console links, a tier choice at `--auth`. Built, unreleased: the README's quick
+   direct Cloud Console links, a tier choice at `--auth`. Shipped in 0.37.0: the README's quick
    start opens with `--demo`; `--auth` on a terminal without a client file guides through the five
    console pages and installs the downloaded file; it asks for the tiers unless configured, and
    `--tools` answers on the command line. Not built: creating the project for the user, which needs
@@ -164,7 +164,7 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
    same answers as with a normal client: the `manage` scopes are refused `messages.send` and
    `drafts.send` with 403, `gmail.modify` reaches both. On 19 December 2026, nine days on, `--check`
    on that token was still green, a live call included, which a one-hour access token can only pass
-   by refreshing. Built on that, unreleased: the guide takes personal mode by default (its page,
+   by refreshing. Built on that, shipped in 0.38.0: the guide takes personal mode by default (its page,
    the downloaded file, then the Gmail API on the project the file names) and keeps the classic
    project as the second choice, because a personal-mode client authorizes only the account that
    created it (`client_user_mismatch` for any other), so several accounts on one client need the
@@ -173,7 +173,8 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
     memory across calls, a pause after a refused login; on 23 December the read tier as the IMAP
     default and `--check` for an IMAP account; also on 23 December, decided by the maintainer:
     untrash sends the account's own mail (From is the login address) back to the sent folder,
-    where it lay before, and everything else to the archive as on Gmail. Nothing is left open.
+    where it lay before, and everything else to the archive as on Gmail. Nothing is left open; all
+    of it ships in 0.39.0.
 
     Known and left as it is (release check of 23 December 2026, P4): a thread on an IMAP mailbox is
     the first `References` entry (or `In-Reply-To`), with no subject check as Gmail makes. A mail

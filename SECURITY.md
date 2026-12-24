@@ -28,7 +28,7 @@ In memory, and only for as long as the process runs, it holds two short-lived li
 else: the senders `unsubscribe` and `bulk_unsubscribe` already contacted (kept until the process ends), and the message ids of a `bulk_modify` dry
 run behind its `previewToken` (at most twenty sets, each for 30 minutes — ids, never content).
 
-**An IMAP mailbox (`MAILWARDEN_IMAP`, experimental, unreleased until the next version)** changes
+**An IMAP mailbox (`MAILWARDEN_IMAP`, experimental, since 0.39.0)** changes
 this list. On disk: `~/.mailwarden/imap.<name>.json` (host, port, user, the provider's authserv-id)
 and the password in the OS keystore, never in a file. In memory, for as long as the process runs:
 the headers, date, size and structure of every message read (subjects and addresses included, so
