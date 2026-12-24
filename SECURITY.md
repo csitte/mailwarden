@@ -51,8 +51,12 @@ AI client ──stdio/loopback HTTP──▶ mailwarden ──IMAP over TLS─�
 With `MAILWARDEN_IMAP` the IMAP server takes the Gmail API's place; no Google host is contacted.
 That connection does not pass `src/egress.ts` (which guards Google's API): every IMAP command passes
 the allowlist in `src/imap/protocol.ts` instead, which lets a `read` deployment open folders only
-with `EXAMINE` and fetch only with `BODY.PEEK`, and never lets `EXPUNGE`, `DELETE`, `COPY`, `APPEND`
-or a `\Deleted` flag through in any tier.
+with `EXAMINE` and fetch only with `BODY.PEEK`, and never lets `EXPUNGE`, `DELETE`, `RENAME`, `COPY`,
+`APPEND`, `CREATE` or a `\Deleted` flag through in any tier. The TLS connection checks the
+certificate and the host name; besides Node's own roots it trusts the operating system's store where
+Node can read it, because a local mail scanner (Kaspersky, say) re-signs IMAP with a root only the
+system trusts. That widens TLS trust to whatever a program running as the same user put there, which
+is no more than such a program can do anyway (it can read the keystore password too).
 
 One exception, and only when the `unsubscribe` or `bulk_unsubscribe` tool is called: an HTTPS request
 (plus up to three redirects) to the opt-out endpoint named in the addressed message's own
@@ -88,7 +92,8 @@ mailbox content).
   compose capability either. There is **no tool** through which mail content can be pushed to an
   external recipient. This is the primary exfiltration defense and the reason it is a hard design
   rule, not a feature gap. The opt-in `drafts` tier writes drafts and still sends nothing; what that
-  leaves open is threat 10, and threat 11 for files attached from the disk.
+  leaves open is threat 10, and threat 11 for files attached from the disk. An IMAP mailbox has no
+  SMTP connection and no drafts tier, and its allowlist refuses `APPEND` (see the data flow above).
 - **Scope-level guarantee — in every tier but `drafts` (since 0.36.0).** A `read` deployment
   requests only `gmail.readonly`; `manage` requests `gmail.readonly`, `gmail.messages.modify` and
   `gmail.labels`, and `filters` asks for the same three plus `gmail.settings.basic`. Google refuses each of these sets on
@@ -159,7 +164,8 @@ mailbox content).
 An email tries to get the assistant to mass-delete or mislabel mail.
 
 - **No hard delete.** `trash`/`untrash` move mail to Trash (recoverable); there is no
-  permanent-delete tool.
+  permanent-delete tool. On an IMAP mailbox trash is a `MOVE` to the trash folder; the allowlist
+  never lets `EXPUNGE`, `DELETE` or a `\Deleted` flag through.
 - **Least privilege via tool tiers.** `MAILWARDEN_TOOLS=read` (or `MAILWARDEN_READONLY=1`) registers
   only read tools and requests only `gmail.readonly` at `--auth` — a triage-only deployment literally
   cannot mutate the mailbox. Tiers are `read` / `manage` / `filters`, and the OAuth scopes requested

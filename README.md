@@ -654,7 +654,9 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
   the same rule: it can label, archive, trash, star or mark mail, but **never** creates a *forwarding*
   filter (which would be an exfiltration path). `list_filters` still surfaces any forwarding filter
   already on the account, so you can spot one. The `drafts` tier has no way to send what it saves —
-  see [Drafts](#drafts-opt-in--written-here-sent-by-you).
+  see [Drafts](#drafts-opt-in--written-here-sent-by-you). On an [IMAP mailbox](#imap-mailboxes-experimental)
+  there is no SMTP connection and no drafts tier, and the IMAP allowlist refuses `APPEND`, so nothing
+  can be sent or written into a folder there either.
   Google's own Gmail MCP server has sent mail since 26 November 2026, behind a confirmation dialog;
   here there is nothing to confirm. A dialog stops a model only where the model cannot reach the
   client: in [a study published in November 2026](https://www.suncly.com/research/gmail-mcp-prompts),
@@ -1161,7 +1163,7 @@ those rules come from).
 
 ## Status
 
-Working and used in daily mailbox automation. Core Gmail tools + snooze implemented against `@googleapis/gmail`, covered by a vitest suite (3141 tests — `npm run coverage`). Current version: see the npm badge above, the [changelog](https://github.com/csitte/mailwarden/blob/main/CHANGELOG.md), or [releases](https://github.com/csitte/mailwarden/releases). PRs welcome — [CONTRIBUTING.md](https://github.com/csitte/mailwarden/blob/main/CONTRIBUTING.md) covers the build/test loop and the design rules that are not up for grabs.
+Working and used in daily mailbox automation. Core Gmail tools + snooze implemented against `@googleapis/gmail`, covered by a vitest suite (3147 tests — `npm run coverage`). Current version: see the npm badge above, the [changelog](https://github.com/csitte/mailwarden/blob/main/CHANGELOG.md), or [releases](https://github.com/csitte/mailwarden/releases). PRs welcome — [CONTRIBUTING.md](https://github.com/csitte/mailwarden/blob/main/CONTRIBUTING.md) covers the build/test loop and the design rules that are not up for grabs.
 
 ## License
 

@@ -172,7 +172,7 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
 10. **IMAP, what the review of 22 December 2026 left open.** Built the same day: headers kept in
     memory across calls, a pause after a refused login; on 23 December the read tier as the IMAP
     default and `--check` for an IMAP account; also on 23 December, decided by the maintainer:
-    untrash sends the account's own mail (From is the login address) back to the sent folder,
+    untrash sends the account's own mail (From is the login address and no other) back to the sent folder,
     where it lay before, and everything else to the archive as on Gmail. Nothing is left open; all
     of it ships in 0.39.0.
 
@@ -183,7 +183,9 @@ Added the same day after reading `gogcli` (`0dde466e`, v0.49.0) and the `byungky
     The sender has to know that Message-ID. Two messages with the same Message-ID take turns at the
     shared id as they move, so an id handed out earlier can point at the other copy later; labels
     then land on the wrong one, nothing is deleted. A subject check like Gmail's would close the
-    first; it needs a decision on how near a subject must be.
+    first; it needs a decision on how near a subject must be. Also left (review of 24 December
+    2026, P3): a received mail whose From forges the login address alone goes to the sent folder on
+    untrash, not the archive; nothing more happens to it.
 
     Measured on 23 December 2026: **GMX strips a forged `Authentication-Results`.** One test mail
     through an outside relay carried two forged reports, one with the authserv-id `gmx.net`, one
