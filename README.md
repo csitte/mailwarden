@@ -11,7 +11,7 @@ A reliable, **native** [MCP](https://modelcontextprotocol.io) server for **Gmail
 
 - **Gmail and IMAP.** One server for a Gmail account or an IMAP mailbox such as GMX, with the same
   tools: search, read, attachments, digest, subscriptions, and with the `manage` tier read state,
-  stars, labels, archive, trash and snooze. An IMAP mailbox needs no Google Cloud project: one
+  stars, labels, archive, trash, snooze and one-click unsubscribe. An IMAP mailbox needs no Google Cloud project: one
   command (`--imap-setup`) and an app password, kept in the OS keystore. Tested with GMX;
   Outlook/Hotmail is not connected yet. [More](#imap-mailboxes)
 - **Snooze — the only *mailbox-side* snooze in a Gmail MCP server.** Archive a thread now, have it
@@ -1122,7 +1122,9 @@ not to the folder; its keywords stay. Only a server that
 offers `MOVE` is changed this way; mailwarden never falls back to copying and deleting, never sends
 `EXPUNGE` and never sets `\Deleted`. One thing differs from Gmail: many providers empty the trash
 folder on their own schedule (GMX lets you set it per folder), so a message in the trash is
-recoverable for that long, not for Gmail's 30 days. Not there: filters, drafts, label colors,
+recoverable for that long, not for Gmail's 30 days. The unsubscribe tools work as with Gmail: the
+one-click opt-out reads the message's own `List-Unsubscribe` header and changes nothing in the
+mailbox. Not there: filters, drafts, label colors,
 `what_changed` and `undo_since`.
 
 ## From source

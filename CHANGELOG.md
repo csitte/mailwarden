@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **IMAP up front.** The README's first line and highlights, the npm, MCP Registry and plugin
   descriptions and the npm keywords name IMAP mailboxes beside Gmail; before, IMAP first appeared in
   a section far down the README.
+- **The README says the unsubscribe tools work on an IMAP mailbox** (with `manage`, as since 0.39.0),
+  and a test now holds it: the one-click opt-out reads the IMAP message's `List-Unsubscribe` header
+  and sends no IMAP command that changes the mailbox.
 
 ## [0.39.0] - 2026-12-24
 

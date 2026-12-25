@@ -17,6 +17,7 @@ import { parseImapConfig, readSetupArgs } from "../src/imap/config.js";
 import { Gmail } from "../src/gmail.js";
 import { parseAuthentication, setTrustedAuthservId, TRUSTED_AUTHSERV_ID } from "../src/authentication.js";
 import { fakeImap, rawMessage, type FakeFolder } from "./imap-fake.js";
+import { unsubscribeThread, type UnsubscribeDeps } from "../src/unsubscribe.js";
 
 describe("IMAP wire format", () => {
   it("splits responses at line ends and keeps a literal with its line, even across chunks", () => {
@@ -875,5 +876,38 @@ describe("IMAP, what the review of 24.12.2026 found", () => {
     const id = (await api.users.messages.list({ userId: "me", q: "subject:Zwei", includeSpamTrash: true })).data.messages![0].id!;
     await api.users.messages.batchModify({ userId: "me", requestBody: { ids: [id], removeLabelIds: ["TRASH"] } });
     expect(where(folders, "Zwei")).toBe("Archiv");
+  });
+});
+
+describe("IMAP mailbox and the unsubscribe tools", () => {
+  it("performs the one-click opt-out from the List-Unsubscribe header an IMAP message carries", async () => {
+    const news = rawMessage([
+      `From: Newsletter <news@example.com>`,
+      `To: me@gmx.example`,
+      `Subject: Weekly`,
+      `Message-ID: <n1@x>`,
+      `Date: Mon, 14 Dec 2026 10:00:00 +0000`,
+      `List-Unsubscribe: <https://news.example/u/abc>, <mailto:u@news.example>`,
+      `List-Unsubscribe-Post: List-Unsubscribe=One-Click`,
+      "",
+      "hello",
+      "",
+    ]);
+    const fake = fakeImap({ folders: [{ name: "INBOX", attrs: [], messages: [{ uid: 5, flags: [], internalDate: "14-Dec-2026 10:00:00 +0000", raw: news }] }] });
+    const api = account(fake.connector).api();
+    const id = (await api.users.threads.list({ userId: "me", labelIds: ["INBOX"] })).data.threads![0].id!;
+    const calls: { url: string; method: string }[] = [];
+    const deps: UnsubscribeDeps = {
+      resolveHost: async () => ["93.184.216.34"],
+      fetch: (async (url: unknown, init: { method: string }) => {
+        calls.push({ url: String(url), method: init.method });
+        return { status: 200, headers: { get: () => null }, body: { cancel: async () => {} } };
+      }) as unknown as typeof globalThis.fetch,
+    };
+    const res = await unsubscribeThread(new Gmail(api), id, deps);
+    expect(res).toMatchObject({ threadId: id, unsubscribed: true, url: "https://news.example/u/abc", status: 200 });
+    expect(calls).toEqual([{ url: "https://news.example/u/abc", method: "POST" }]);
+    // The opt-out changes nothing in the mailbox: no flag, no move.
+    expect(fake.commands.some((c) => /^(UID )?(STORE|MOVE)\b/.test(c))).toBe(false);
   });
 });
