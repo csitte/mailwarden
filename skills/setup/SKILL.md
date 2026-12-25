@@ -1,5 +1,5 @@
 ---
-description: Connect Gmail to Claude via mailwarden — guide the user through the one-time OAuth setup that `npx mailwarden@0.38.0 --auth` leads (Google's personal mode by default), and verify with `npx mailwarden@0.38.0 --check`. Use when the user wants to set up or repair mailwarden, when a mailwarden tool fails with "Not authorized yet", "Cannot read OAuth credentials", "invalid_grant" or "missing a Gmail scope", or when they ask how to connect a second Gmail account.
+description: Connect Gmail to Claude via mailwarden — guide the user through the one-time OAuth setup that `npx mailwarden@0.39.0 --auth` leads (Google's personal mode by default), and verify with `npx mailwarden@0.39.0 --check`. Use when the user wants to set up or repair mailwarden, when a mailwarden tool fails with "Not authorized yet", "Cannot read OAuth credentials", "invalid_grant" or "missing a Gmail scope", or when they ask how to connect a second Gmail account.
 ---
 
 # Set up mailwarden
@@ -14,10 +14,10 @@ Read it before you start (it is short) and follow it rather than improvising.
 
 ## How to run this
 
-1. **Diagnose first.** Run `npx -y mailwarden@0.38.0 --check` and read its report. It tells you exactly
+1. **Diagnose first.** Run `npx -y mailwarden@0.39.0 --check` and read its report. It tells you exactly
    which step is missing (no `credentials.json`, no token, wrong scopes, encrypted token without
    passphrase, …) and what to do. If it passes, setup is already done — say so and stop.
-2. **Let the guided setup lead.** The user runs `npx -y mailwarden@0.38.0 --auth` in their own
+2. **Let the guided setup lead.** The user runs `npx -y mailwarden@0.39.0 --auth` in their own
    terminal. Without a `credentials.json` it first asks which way to make an OAuth client, links
    each console page, finds the downloaded client file and installs it, asks which tools to allow,
    then opens the browser for Google consent. Do not run it from a tool call yourself: it is
@@ -29,7 +29,7 @@ Read it before you start (it is short) and follow it rather than improvising.
      to *Production*, which is what keeps the token from expiring after seven days. Choose it when
      one client should serve several Google accounts. Its "unverified app" warning is expected for
      a personal OAuth client (§5).
-3. **Verify** with `npx -y mailwarden@0.38.0 --check` again, then call the `get_profile` tool to confirm
+3. **Verify** with `npx -y mailwarden@0.39.0 --check` again, then call the `get_profile` tool to confirm
    which mailbox is connected.
 
 ## Options worth mentioning
@@ -37,9 +37,9 @@ Read it before you start (it is short) and follow it rather than improvising.
 - **Least privilege:** `MAILWARDEN_TOOLS=read` (or `MAILWARDEN_READONLY=1`) registers only the read
   tools and requests only `gmail.readonly` at `--auth`. The plugin's default server entry runs
   the default tiers (read, manage, filters; the opt-in drafts tier stays off); a user who wants a narrower tier should add the server themselves with
-  `claude mcp add mailwarden -e MAILWARDEN_TOOLS=read -- npx -y mailwarden@0.38.0` and disable this
+  `claude mcp add mailwarden -e MAILWARDEN_TOOLS=read -- npx -y mailwarden@0.39.0` and disable this
   plugin's server. Widening the tiers needs a fresh `--auth`; narrowing does not.
-- **Second account:** `npx -y mailwarden@0.38.0 --auth --account work`, then a second server entry with
+- **Second account:** `npx -y mailwarden@0.39.0 --auth --account work`, then a second server entry with
   `MAILWARDEN_ACCOUNT=work` (README → "Multiple accounts"). One server = one mailbox, by design.
   A personal-mode client refuses any account but its creator (`client_user_mismatch`): give the
   second account its own client file through `MAILWARDEN_CREDENTIALS`, for `--auth` and in its
