@@ -1,7 +1,7 @@
 {
   "name": "mailwarden",
   "version": "0.39.0",
-  "description": "A reliable, native Gmail MCP server with full mailbox control — search, labels, archive, trash, attachments, and snooze.",
+  "description": "A reliable, native MCP server for Gmail and IMAP mailboxes (GMX) — search, labels, archive, trash, attachments, and snooze. No send tools.",
   "mcpName": "io.github.csitte/mailwarden",
   "type": "module",
   "bin": {
@@ -44,6 +44,8 @@
     "mcp",
     "model-context-protocol",
     "gmail",
+    "imap",
+    "gmx",
     "email",
     "claude",
     "snooze",

@@ -5,10 +5,15 @@
 [![Node](https://img.shields.io/node/v/mailwarden)](package.json)
 [![Website](https://img.shields.io/badge/Website-csitte.at%2Fmailwarden-2ea44f)](https://www.csitte.at/mailwarden/)
 
-A reliable, **native** Gmail [MCP](https://modelcontextprotocol.io) server — full mailbox triage for AI assistants, with the feature no other Gmail MCP server ships: **mailbox-side snooze**.
+A reliable, **native** [MCP](https://modelcontextprotocol.io) server for **Gmail and IMAP mailboxes** (GMX and the like) — full mailbox triage for AI assistants, with no send tools, and with the feature no other Gmail MCP server ships: **mailbox-side snooze**.
 
 ## Highlights
 
+- **Gmail and IMAP.** One server for a Gmail account or an IMAP mailbox such as GMX, with the same
+  tools: search, read, attachments, digest, subscriptions, and with the `manage` tier read state,
+  stars, labels, archive, trash and snooze. An IMAP mailbox needs no Google Cloud project: one
+  command (`--imap-setup`) and an app password, kept in the OS keystore. Tested with GMX;
+  Outlook/Hotmail is not connected yet. [More](#imap-mailboxes)
 - **Snooze — the only *mailbox-side* snooze in a Gmail MCP server.** Archive a thread now, have it
   resurface in the inbox on a date. Built on dated labels + a sweep, so it works from any client,
   is visible in Gmail itself, and survives restarts. (Where another server offers a "snooze", it is

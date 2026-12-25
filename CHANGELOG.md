@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **IMAP mailboxes are no longer called experimental.** They run with GMX; the README and
   `SECURITY.md` drop the label. What is measured stays as it was: the trust behind the sender check
   for GMX only, and Outlook/Hotmail is not connected yet. No code changes.
+- **IMAP up front.** The README's first line and highlights, the npm, MCP Registry and plugin
+  descriptions and the npm keywords name IMAP mailboxes beside Gmail; before, IMAP first appeared in
+  a section far down the README.
 
 ## [0.39.0] - 2026-12-24
 
