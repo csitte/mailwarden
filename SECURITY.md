@@ -483,7 +483,7 @@ account's own token and tier grant it.
 ### 9. The outbound unsubscribe request (SSRF / exfiltration via a URL)
 `unsubscribe` performs the RFC 8058 one-click opt-out, and `bulk_unsubscribe` does the same for
 several threads in one call — together the **only** code path that contacts a host other than
-Google. An attacker's mail controls the header it reads, so two abuses have to be closed:
+the mailbox's own (Google, or the configured IMAP server). An attacker's mail controls the header it reads, so two abuses have to be closed:
 smuggling mailbox content *out* through a chosen URL, and steering the request *inward* at a service
 only this machine can reach.
 

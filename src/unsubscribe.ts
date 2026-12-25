@@ -2,7 +2,8 @@
  * List-Unsubscribe (RFC 2369 / RFC 8058) — inspecting a mailing list's opt-out
  * options, and performing the one-click HTTPS opt-out.
  *
- * This is mailwarden's ONLY outbound request to a host other than Google, so the
+ * This is mailwarden's ONLY outbound request to a host other than the mailbox's own
+ * (Google, or the configured IMAP server), so the
  * rules around it are deliberately tight:
  *
  *  - **The URL is never a tool parameter.** It is read from the `List-Unsubscribe`
