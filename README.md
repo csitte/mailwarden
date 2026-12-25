@@ -39,7 +39,7 @@ A reliable, **native** Gmail [MCP](https://modelcontextprotocol.io) server — f
   unless you switch on the opt-in [`drafts` tier](#drafts-opt-in--written-here-sent-by-you), which
   saves drafts for you to send yourself. **One deliberate exception:**
   `unsubscribe` / `bulk_unsubscribe` (manage tier) contact the opt-out endpoint named in a message's
-  own header — the only host besides Google (or, for an [IMAP mailbox](#imap-mailboxes-experimental),
+  own header — the only host besides Google (or, for an [IMAP mailbox](#imap-mailboxes),
   the configured IMAP server in Google's place) mailwarden ever reaches, and a `read`-tier
   deployment makes no other outbound request at all. Details under
   [Security & privacy](#security--privacy) and
@@ -654,7 +654,7 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
   the same rule: it can label, archive, trash, star or mark mail, but **never** creates a *forwarding*
   filter (which would be an exfiltration path). `list_filters` still surfaces any forwarding filter
   already on the account, so you can spot one. The `drafts` tier has no way to send what it saves —
-  see [Drafts](#drafts-opt-in--written-here-sent-by-you). On an [IMAP mailbox](#imap-mailboxes-experimental)
+  see [Drafts](#drafts-opt-in--written-here-sent-by-you). On an [IMAP mailbox](#imap-mailboxes)
   there is no SMTP connection and no drafts tier, and the IMAP allowlist refuses `APPEND`, so nothing
   can be sent or written into a folder there either.
   Google's own Gmail MCP server has sent mail since 26 November 2026, behind a confirmation dialog;
@@ -734,7 +734,7 @@ it obvious ("I just registered there") lives in the conversation, not in the mai
   client reading the machine-readable half gets the same sanitized content.
 - **Live API, no copy.** No mailbox mirror or search index is stored anywhere. The only local state
   is your OAuth token in `~/.mailwarden/` (for an IMAP mailbox, its account file there and its
-  password in the OS keystore instead; see [IMAP mailboxes](#imap-mailboxes-experimental)) — and, only if you turn it on with `MAILWARDEN_JOURNAL=1`,
+  password in the OS keystore instead; see [IMAP mailboxes](#imap-mailboxes)) — and, only if you turn it on with `MAILWARDEN_JOURNAL=1`,
   a journal of the label changes mailwarden made, so `undo_since` can take them back in a later
   conversation. It holds message, thread and label ids, a time and a tool name: no subject, no
   sender, no text. Entries go after 30 days.
@@ -1058,10 +1058,11 @@ all four" is four calls whose answers the caller combines. In a setup this size 
 `get_profile` before the first action that changes anything — it names the mailbox actually on the
 other end.
 
-## IMAP mailboxes (experimental)
+## IMAP mailboxes
 
 An instance can serve an IMAP account instead of Gmail — GMX and other providers that offer IMAP
-with a password or app password. Set it up once in your own terminal:
+with a password or app password. Tested with GMX; the trust behind the sender check (below) is
+measured for GMX only, and Outlook/Hotmail is not connected yet. Set it up once in your own terminal:
 
 ```bash
 npx mailwarden --imap-setup gmx --host imap.gmx.net --user you@gmx.net --authserv-id gmx.net
@@ -1140,7 +1141,7 @@ those rules come from).
 |---|---|
 | `MAILWARDEN_DIR` | config dir (default `~/.mailwarden`) |
 | `MAILWARDEN_CREDENTIALS` | path to `credentials.json` |
-| `MAILWARDEN_IMAP` | serve the IMAP account set up with `--imap-setup <name>` instead of Gmail. See [IMAP mailboxes](#imap-mailboxes-experimental) |
+| `MAILWARDEN_IMAP` | serve the IMAP account set up with `--imap-setup <name>` instead of Gmail. See [IMAP mailboxes](#imap-mailboxes) |
 | `MAILWARDEN_ACCOUNT` | select a named account (its token is `token.<name>.json`; names are lower-cased); unset = the default `token.json`. See [Multiple accounts](#multiple-accounts) |
 | `MAILWARDEN_TOKEN_PASSPHRASE` | passphrase → encrypt `token.json` at rest with a key derived from it (AES-256-GCM) instead of a keystore key; takes precedence over the keystore; re-run `--auth` after setting |
 | `MAILWARDEN_KEYSTORE` | `auto` (default): encrypt a new token under a key in the OS keystore wherever one is reachable. `off`: never store a key in the keystore (the token key only; an IMAP password always goes there) — a new token is then stored with the passphrase, or in plaintext (re-authorizing over a keystore token still removes its now-unused key). `require`: like `auto`, but never plaintext — where no keystore takes the key (and no passphrase is set), `--auth` stops and writes nothing, and `--check` warns. Governs writing only: a token already stored with a keystore key still needs that key |
