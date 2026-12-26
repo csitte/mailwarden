@@ -1,6 +1,6 @@
 {
   "name": "mailwarden",
-  "version": "0.39.0",
+  "version": "0.39.1",
   "description": "A reliable, native MCP server for Gmail and IMAP mailboxes (GMX) — search, labels, archive, trash, attachments, and snooze. No send tools.",
   "mcpName": "io.github.csitte/mailwarden",
   "type": "module",
