@@ -1760,7 +1760,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode, callBu
         "USE WHEN: the user wants off a newsletter. Pair with archive/trash or create_filter to deal with mail already in the mailbox. " +
         "DO NOT USE: to check whether unsubscribing is possible (use list_unsubscribe — it contacts nobody). " +
         "A sender already contacted in this session, or being contacted right now by another call, is reported with `duplicateOf` and NOT contacted again — safe to retry after a timeout. Pass force:true for a deliberate second attempt after a finished one (e.g. the endpoint answered 500); it does not override a call still running. " +
-        "SIDE EFFECTS: makes an outbound HTTPS request to the sender's unsubscribe endpoint (plus up to 3 redirects) — the only non-Google host mailwarden ever contacts. " +
+        "SIDE EFFECTS: makes an outbound HTTPS request to the sender's unsubscribe endpoint (plus up to 3 redirects) — the only host mailwarden ever contacts besides the mailbox's own (Google, or the configured IMAP server). " +
         "This confirms to the sender that the address is live, and it cannot be undone. The mailbox itself is not changed.",
       inputSchema: { threadId: z.string(), force: z.boolean().default(false) },
       outputSchema: {
@@ -1816,7 +1816,7 @@ function registerManageTools(server: McpServer, confirmMode: ConfirmMode, callBu
         "Set dryRun:true to rehearse: same header reads, same per-sender dedupe (as a real run with every request succeeding, against the senders recorded at that moment), and each entry a real run would contact reports the endpoint it `wouldCall`; refusals and duplicates carry none — and nobody is contacted. " +
         "USE WHEN: clearing out several newsletters at once — pair with list_subscriptions, which gives you the sender rows and their newestThreadId; dryRun first to show the user which senders would be contacted. " +
         "DO NOT USE: for one thread (use unsubscribe), or to find candidates (use list_subscriptions — it contacts nobody). " +
-        "SIDE EFFECTS: up to one outbound HTTPS request per DISTINCT sender (plus up to 3 redirects each) — the only non-Google hosts mailwarden ever contacts (none with dryRun). " +
+        "SIDE EFFECTS: up to one outbound HTTPS request per DISTINCT sender (plus up to 3 redirects each) — the only hosts mailwarden ever contacts besides the mailbox's own (Google, or the configured IMAP server); none with dryRun. " +
         "Each confirms to that sender that the address is live, and none of it can be undone. The mailbox itself is not changed.",
       inputSchema: {
         // Capped low on purpose: every entry is an irreversible outbound request to

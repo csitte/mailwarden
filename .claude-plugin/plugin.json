@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "mailwarden",
   "version": "0.39.0",
-  "displayName": "mailwarden — Gmail triage (no send)",
+  "displayName": "mailwarden — Gmail and IMAP triage (no send)",
   "description": "Gmail and IMAP (GMX) MCP server for inbox triage: search with re-verified results, labels, archive/trash, mailbox-side snooze, triage digest, RFC 8058 unsubscribe. No send tools by design. Runs locally via npx; one-time `npx mailwarden --auth` connects a Gmail account, `npx mailwarden --imap-setup` an IMAP mailbox.",
   "author": {
     "name": "C.Sitte Softwaretechnik",

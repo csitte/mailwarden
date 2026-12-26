@@ -260,7 +260,7 @@ signature that failed — the disagreement shows up in `alsoReported` instead of
 | `trash` / `untrash` | Move to / restore from Trash |
 | `download_attachment` | Save an attachment to a local path (never overwrites — collisions get a numeric suffix). On Windows the file is marked as downloaded from the Internet (Mark of the Web), as a browser marks it, so opening an executable or a macro document warns first; `markedAsDownloaded` says whether that worked. No mark on macOS or Linux |
 | `export_thread` | Write a whole thread to a local file instead of returning it — Markdown for people (headers and attachment names as code, so a preview never loads an image or follows a link the sender wrote; sender authentication; each body in a fence the mail text cannot close) or JSON as `get_thread` returns it. Same path rules as attachments |
-| **`unsubscribe`** | One-click opt-out (RFC 8058) using the endpoint from the message's own header — the only tool that contacts a non-Google host ([details](#unsubscribing--the-one-outbound-request)) |
+| **`unsubscribe`** | One-click opt-out (RFC 8058) using the endpoint from the message's own header — the only tool that contacts a host other than the mailbox's own, Google or the IMAP server ([details](#unsubscribing--the-one-outbound-request)) |
 | **`bulk_unsubscribe`** | The same for several threads, sequentially and **at most one request per sender** (remembered across calls for as long as the server runs, so a retry contacts nobody twice); partial success reported per thread. `dryRun: true` runs the same header reads and dedupe and reports the endpoint each thread `wouldCall` — contacting nobody |
 | **`snooze`** | Archive now, resurface on/after a date (`YYYY-MM-DD`), a date+time (`2026-06-20 9am`), or a preset (`tomorrow`, `tomorrow 9am`, `weekend`, `next week`, a weekday name, `in N days`, `in N hours`) |
 | **`unsnooze`** | Cancel a snooze, return to inbox now |
@@ -399,7 +399,8 @@ costs one full thread fetch and happens only in that case.
 `list_subscriptions` (read tier) does the same across a whole slice, grouped by sender, so you can see
 *who* keeps writing and which of them can actually be left — one header fetch per sender rather than
 per thread. `unsubscribe` and `bulk_unsubscribe` (manage tier) act on it — and that is the **only**
-place mailwarden ever talks to a host that isn't Google, so the rules are tight:
+place mailwarden ever talks to a host other than the mailbox's own (Google, or the configured IMAP
+server), so the rules are tight:
 
 - **There is no URL parameter.** The endpoint comes from the message's own header and nowhere else.
   A URL argument would let a prompt-injected mail turn the tool into an exfiltration channel
@@ -1171,7 +1172,7 @@ those rules come from).
 
 ## Status
 
-Working and used in daily mailbox automation. Core Gmail tools + snooze implemented against `@googleapis/gmail`, covered by a vitest suite (3149 tests — `npm run coverage`). Current version: see the npm badge above, the [changelog](https://github.com/csitte/mailwarden/blob/main/CHANGELOG.md), or [releases](https://github.com/csitte/mailwarden/releases). PRs welcome — [CONTRIBUTING.md](https://github.com/csitte/mailwarden/blob/main/CONTRIBUTING.md) covers the build/test loop and the design rules that are not up for grabs.
+Working and used in daily mailbox automation. Core Gmail tools + snooze implemented against `@googleapis/gmail`, covered by a vitest suite (3156 tests — `npm run coverage`). Current version: see the npm badge above, the [changelog](https://github.com/csitte/mailwarden/blob/main/CHANGELOG.md), or [releases](https://github.com/csitte/mailwarden/releases). PRs welcome — [CONTRIBUTING.md](https://github.com/csitte/mailwarden/blob/main/CONTRIBUTING.md) covers the build/test loop and the design rules that are not up for grabs.
 
 ## License
 

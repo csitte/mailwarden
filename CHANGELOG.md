@@ -17,8 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   descriptions and the npm keywords name IMAP mailboxes beside Gmail; before, IMAP first appeared in
   a section far down the README.
 - **The README says the unsubscribe tools work on an IMAP mailbox** (with `manage`, as since 0.39.0),
-  and a test now holds it: the one-click opt-out reads the IMAP message's `List-Unsubscribe` header
-  and sends no IMAP command that changes the mailbox.
+  and tests now hold it for both tools: the one-click opt-out reads the IMAP message's
+  `List-Unsubscribe` header, a sender offering only `mailto:` is refused without a request, and no
+  IMAP command that changes the mailbox is sent.
+- **The `unsubscribe` and `bulk_unsubscribe` tool descriptions** no longer call the opt-out the only
+  request to a non-Google host: with an IMAP mailbox the IMAP server is one too. They now say "besides
+  the mailbox's own (Google, or the configured IMAP server)", as `SECURITY.md` does. The plugin's
+  display name names IMAP beside Gmail.
 
 ## [0.39.0] - 2026-12-24
 

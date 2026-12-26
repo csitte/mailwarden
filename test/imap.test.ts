@@ -17,7 +17,7 @@ import { parseImapConfig, readSetupArgs } from "../src/imap/config.js";
 import { Gmail } from "../src/gmail.js";
 import { parseAuthentication, setTrustedAuthservId, TRUSTED_AUTHSERV_ID } from "../src/authentication.js";
 import { fakeImap, rawMessage, type FakeFolder } from "./imap-fake.js";
-import { unsubscribeThread, type UnsubscribeDeps } from "../src/unsubscribe.js";
+import { bulkUnsubscribe, resetContactedSenders, unsubscribeThread, type UnsubscribeDeps } from "../src/unsubscribe.js";
 
 describe("IMAP wire format", () => {
   it("splits responses at line ends and keeps a literal with its line, even across chunks", () => {
@@ -909,5 +909,58 @@ describe("IMAP mailbox and the unsubscribe tools", () => {
     expect(calls).toEqual([{ url: "https://news.example/u/abc", method: "POST" }]);
     // The opt-out changes nothing in the mailbox: no flag, no move.
     expect(fake.commands.some((c) => /^(UID )?(STORE|MOVE)\b/.test(c))).toBe(false);
+  });
+
+  it("runs bulk_unsubscribe on an IMAP mailbox: one POST for the one-click sender, nothing for a mailto-only one, the mailbox unchanged", async () => {
+    resetContactedSenders();
+    const mail = (from: string, mid: string, unsub: string[]) =>
+      rawMessage([
+        `From: ${from}`,
+        `To: me@gmx.example`,
+        `Subject: Weekly`,
+        `Message-ID: <${mid}@x>`,
+        `Date: Mon, 14 Dec 2026 10:00:00 +0000`,
+        ...unsub,
+        "",
+        "hello",
+        "",
+      ]);
+    const oneClick = mail("Shop <deals@shop.example>", "b1", [
+      `List-Unsubscribe: <https://shop.example/u/1>`,
+      `List-Unsubscribe-Post: List-Unsubscribe=One-Click`,
+    ]);
+    const mailtoOnly = mail("Club <club@club.example>", "b2", [`List-Unsubscribe: <mailto:leave@club.example>`]);
+    const fake = fakeImap({
+      folders: [
+        {
+          name: "INBOX",
+          attrs: [],
+          messages: [
+            { uid: 7, flags: [], internalDate: "14-Dec-2026 10:00:00 +0000", raw: oneClick },
+            { uid: 8, flags: [], internalDate: "14-Dec-2026 10:00:00 +0000", raw: mailtoOnly },
+          ],
+        },
+      ],
+    });
+    const api = account(fake.connector).api();
+    const ids = (await api.users.threads.list({ userId: "me", labelIds: ["INBOX"] })).data.threads!.map((th) => th.id!);
+    expect(ids).toHaveLength(2);
+    const calls: { url: string; method: string }[] = [];
+    const deps: UnsubscribeDeps = {
+      resolveHost: async () => ["93.184.216.34"],
+      fetch: (async (url: unknown, init: { method: string }) => {
+        calls.push({ url: String(url), method: init.method });
+        return { status: 200, headers: { get: () => null }, body: { cancel: async () => {} } };
+      }) as unknown as typeof globalThis.fetch,
+    };
+    const report = await bulkUnsubscribe(new Gmail(api), ids, deps);
+    expect(report).toMatchObject({ dryRun: false, requested: 2, attempted: 2, unsubscribed: 1, requests: 1 });
+    expect(calls).toEqual([{ url: "https://shop.example/u/1", method: "POST" }]);
+    // The mailto-only sender is refused, not mailed: mailwarden cannot send.
+    const refused = report.results.find((r) => !r.unsubscribed);
+    expect(refused).toBeDefined();
+    expect(refused!.url).toBeUndefined();
+    // Neither entry changes the mailbox: no flag, no move, no copy, no append, no expunge.
+    expect(fake.commands.some((c) => /^(UID )?(STORE|MOVE|COPY|APPEND|EXPUNGE)\b/.test(c))).toBe(false);
   });
 });
