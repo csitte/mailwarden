@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-12-26
+
 ### Changed
 - **IMAP mailboxes are no longer called experimental.** They run with GMX; the README and
   `SECURITY.md` drop the label. What is measured stays as it was: the trust behind the sender check
@@ -3227,7 +3229,8 @@ Non-breaking robustness and edge-case hardening from a full-codebase review. No 
   connector). OAuth scope `gmail.modify`.
 - `package-lock.json` for reproducible installs.
 
-[Unreleased]: https://github.com/csitte/mailwarden/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/csitte/mailwarden/compare/v0.39.1...HEAD
+[0.39.1]: https://github.com/csitte/mailwarden/compare/v0.39.0...v0.39.1
 [0.39.0]: https://github.com/csitte/mailwarden/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/csitte/mailwarden/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/csitte/mailwarden/compare/v0.36.0...v0.37.0
